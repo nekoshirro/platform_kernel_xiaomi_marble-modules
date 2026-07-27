@@ -223,6 +223,7 @@ def define_art(t,v):
             "goodix_ts2",
             "st_fts",
             "synaptics_tcm2_ts",
+            "hynitron_touch",
             "qts"
         ],
         config_options = [
@@ -236,6 +237,7 @@ def define_art(t,v):
             "CONFIG_TOUCHSCREEN_ST",
             "CONFIG_QTS_ENABLE",
             "CONFIG_TOUCHSCREEN_SYNAPTICS_TCM2",
+            "CONFIG_TOUCHSCREEN_HYNITRON",
             "CONFIG_TOUCHSCREEN_DUMMY"
         ],
 )

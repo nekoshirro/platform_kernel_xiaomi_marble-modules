@@ -34,16 +34,7 @@
 static struct hyn_ts_data *hyn_data = NULL;
 static const struct hyn_ts_fuc* hyn_fun = NULL;
 static const struct of_device_id hyn_of_match_table[] = {
-    {.compatible = "hyn,66xx", .data = &cst66xx_fuc,},   /*suport 36xx 35xx 66xx 68xx 148E*/
-	{.compatible = "hyn,36xxes", .data = &cst36xxes_fuc,}, /*suport 154es 3654es 3640es 3140*/
-    {.compatible = "hyn,3240", .data = &cst3240_fuc,},   /*suport 3240 */
     {.compatible = "hyn,923xx", .data = &cst923xx_fuc,},   /*suport 9217、9220 、916e、9317、317q、3217 */
-    {.compatible = "hyn,3xx",  .data = &cst3xx_fuc,},    /*suport 340 348 328 128 140 148*/
-    {.compatible = "hyn,7xx",  .data = &cst7xx_fuc,},    /*suport 726 826 836u*/
-    {.compatible = "hyn,8xxt", .data = &cst8xxT_fuc,},   /*suport 816t 816d 820 08C*/
-    {.compatible = "hyn,226se", .data = &cst226se_fuc,}, /*suport 226se 8922*/
-	{.compatible = "hyn,76xx", .data = &cst76xx_fuc,},   /*suport 7864BG 7964BG HYT7864JL HYT7760BG HYT7760TR CST6960BG*/
-    {.compatible = "hyn,840u", .data = &cst840u_fuc,},   /*suport 840u*/
     {},
 };
 MODULE_DEVICE_TABLE(of, hyn_of_match_table);
