@@ -1032,10 +1032,13 @@ static int hyn_ts_remove(struct spi_device *client)
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
         unregister_early_suspend(&ts_data->early_suspend);
 #endif
+
+#if KERNEL_VERSION(6, 2, 0) > LINUX_VERSION_CODE
         if(gpio_is_valid(ts_data->plat_data.irq_gpio))
             gpio_free(ts_data->plat_data.irq_gpio);
         if(gpio_is_valid(ts_data->plat_data.reset_gpio))
             gpio_free(ts_data->plat_data.reset_gpio);
+#endif
         HYN_INFO("ts_remove5"); 
         hyn_power_source_ctrl(hyn_data, 0);
         if(!IS_ERR_OR_NULL(ts_data->plat_data.vdd_ana)){
