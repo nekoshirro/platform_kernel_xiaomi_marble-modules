@@ -7795,8 +7795,12 @@ void cnss_vendor_wonder_comp_unbind(struct device *comp, struct device *master,
 	cnss_pr_info("vendor wonder unbound to master device\n");
 }
 
+#define CNSS_WONDER_PROVIDER_NAME "qcom,cnss-vendor-wlan-wonder"
+
 static struct platform_device *wonder_plat_dev;
 static const void *wonder_priv_data;
+static bool wonder_plat_dev_self_created;
+static bool wonder_component_added;
 
 static const struct component_ops wonder_comp_ops = {
 	.bind = cnss_vendor_wonder_comp_bind,
@@ -7805,24 +7809,71 @@ static const struct component_ops wonder_comp_ops = {
 
 static inline int cnss_add_vendor_wonder_component(void)
 {
+	int ret;
+
 	platform_set_drvdata(wonder_plat_dev, (void *)wonder_priv_data);
 
-	return component_add(&wonder_plat_dev->dev, &wonder_comp_ops);
+	ret = component_add(&wonder_plat_dev->dev, &wonder_comp_ops);
+	if (!ret)
+		wonder_component_added = true;
+
+	return ret;
 }
 
 static inline void cnss_del_vendor_wonder_component(void)
 {
-	component_del(&wonder_plat_dev->dev, &wonder_comp_ops);
+	if (wonder_component_added) {
+		component_del(&wonder_plat_dev->dev, &wonder_comp_ops);
+		wonder_component_added = false;
+	}
+
 	platform_set_drvdata(wonder_plat_dev, NULL);
+}
+
+static int cnss_create_vendor_wonder_plat_dev(void)
+{
+	int ret;
+
+	wonder_plat_dev = platform_device_alloc(CNSS_WONDER_PROVIDER_NAME, -1);
+	if (!wonder_plat_dev) {
+		cnss_pr_err("Failed to allocate vendor wonder plat device\n");
+		return -ENOMEM;
+	}
+
+	platform_set_drvdata(wonder_plat_dev, (void *)wonder_priv_data);
+
+	ret = platform_device_add(wonder_plat_dev);
+	if (ret) {
+		cnss_pr_err("Failed to add vendor wonder plat device, ret = %d\n",
+			    ret);
+		platform_device_put(wonder_plat_dev);
+		wonder_plat_dev = NULL;
+		return ret;
+	}
+
+	wonder_plat_dev_self_created = true;
+	cnss_pr_info("Created vendor wonder plat device %s\n",
+		     dev_name(&wonder_plat_dev->dev));
+
+	return 0;
 }
 
 int cnss_set_vendor_wonder_priv_data(const void *priv_data)
 {
+	int ret;
+
 	wonder_priv_data = priv_data;
 
 	if (!wonder_plat_dev) {
-		cnss_pr_info("vendor wonder plat device not available\n");
-		return 0;
+		if (!wonder_priv_data) {
+			cnss_pr_info("vendor wonder plat device not available\n");
+			return 0;
+		}
+
+		/* No provider device from DT on this product: create it dynamically. */
+		ret = cnss_create_vendor_wonder_plat_dev();
+		if (ret)
+			return ret;
 	}
 
 	if (wonder_priv_data)
@@ -7856,6 +7907,12 @@ static void cnss_vendor_wonder_dev_remove(void)
 		cnss_del_vendor_wonder_component();
 
 	cnss_pr_info("wlan vendor wonder device removed!\n");
+
+	if (wonder_plat_dev && wonder_plat_dev_self_created) {
+		platform_device_unregister(wonder_plat_dev);
+		wonder_plat_dev_self_created = false;
+	}
+
 	wonder_plat_dev = NULL;
 	wonder_priv_data = NULL;
 }

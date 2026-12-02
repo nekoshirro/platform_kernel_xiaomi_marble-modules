@@ -1283,4 +1283,21 @@ static inline int pfrm_write_config_dword(struct pci_dev *pdev, int offset,
 	return pld_pci_write_config_dword(pdev, offset, val);
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+/**
+ * pld_set_vendor_wonder_priv_data() - Set vendor wondertap priv data
+ * @dev: pointer to device
+ * @priv_data: pointer to private data
+ *
+ * Return: 0 on success else failure code
+ */
+int pld_set_vendor_wonder_priv_data(struct device *dev, const void *priv_data);
+#else
+static inline
+int pld_set_vendor_wonder_priv_data(struct device *dev, const void *priv_data)
+{
+	return 0;
+}
+#endif
+
 #endif

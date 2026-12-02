@@ -429,6 +429,12 @@ static inline int pld_pcie_set_wfc_mode(struct device *dev,
 {
 	return 0;
 }
+
+static inline
+int pld_pcie_set_vendor_wonder_priv_data(const void *priv_data)
+{
+	return -EINVAL;
+}
 #else
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0))
 int pld_pcie_set_wfc_mode(struct device *dev,
@@ -717,6 +723,12 @@ static inline int pld_pcie_is_drv_connected(struct device *dev)
 static inline bool pld_pcie_platform_driver_support(void)
 {
 	return true;
+}
+
+static inline
+int pld_pcie_set_vendor_wonder_priv_data(const void *priv_data)
+{
+	return cnss_set_vendor_wonder_priv_data(priv_data);
 }
 #endif
 #endif
