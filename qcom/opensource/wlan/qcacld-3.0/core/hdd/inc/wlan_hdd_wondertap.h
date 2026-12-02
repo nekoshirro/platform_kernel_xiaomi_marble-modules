@@ -48,6 +48,15 @@ struct hdd_wondertap_context {
 int wlan_hdd_wondertap_register_ops(struct device *dev);
 void wlan_hdd_wondertap_unregister_ops(struct device *dev, bool force_cleanup);
 void hdd_sme_passthrough_mode_callback(uint8_t vdev_id, bool is_up);
+#if defined(CONFIG_WONDER_SUPPORT)
+struct hdd_adapter;
+void wlan_hdd_wondertap_aux_pre_stop(struct hdd_adapter *adapter);
+#else
+struct hdd_adapter;
+static inline void wlan_hdd_wondertap_aux_pre_stop(struct hdd_adapter *adapter)
+{
+}
+#endif
 #else
 static inline int wlan_hdd_wondertap_register_ops(struct device *dev)
 {
@@ -61,6 +70,11 @@ void wlan_hdd_wondertap_unregister_ops(struct device *dev, bool force_cleanup)
 
 static inline
 void hdd_sme_passthrough_mode_callback(uint8_t vdev_id, bool is_up)
+{
+}
+
+struct hdd_adapter;
+static inline void wlan_hdd_wondertap_aux_pre_stop(struct hdd_adapter *adapter)
 {
 }
 #endif /* DRIVER_PASSTHRU_MODE */

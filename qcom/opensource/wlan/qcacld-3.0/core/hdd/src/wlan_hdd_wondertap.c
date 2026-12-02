@@ -5,6 +5,7 @@
 
 #include <linux/module.h>
 #include <linux/spinlock.h>
+#include <linux/if_ether.h>
 #include <wlan_hdd_wondertap.h>
 #include <wlan_hdd_main.h>
 #include <wlan_hdd_tx_rx.h>
@@ -20,13 +21,260 @@
 #include <wlan_reg_services_api.h>
 #include <wlan_scan_ucfg_api.h>
 #include <wlan_fwol_ucfg_api.h>
+#include <wlan_mlme_ucfg_api.h>
+#include <wlan_pkt_capture_ucfg_api.h>
 #include <wma_api.h>
+#include "wma_passthru_bridge.h"
 #include "cds_api.h"
 #include "cdp_txrx_ctrl.h"
 
 static struct hdd_wondertap_context *g_wt_ctx;
 static DEFINE_SPINLOCK(wt_event_lock);
 static struct hdd_wondertap_context *wt_event_ctx;
+
+#ifdef FEATURE_MONITOR_MODE_SUPPORT
+static bool passthru_aux_monitor = true;
+module_param(passthru_aux_monitor, bool, 0644);
+MODULE_PARM_DESC(passthru_aux_monitor,
+		 "Enable companion monitor RX bridge for NDI passthru mode");
+
+static DEFINE_MUTEX(wt_aux_route_lock);
+static struct hdd_adapter *wt_aux_adapter;
+static struct net_device *wt_aux_target;
+static struct packet_type wt_aux_tap;
+static bool wt_aux_tap_registered;
+static bool wt_aux_forward_enabled;
+
+static int wt_aux_receive(struct sk_buff *skb, struct net_device *dev,
+			  struct packet_type *pt, struct net_device *orig_dev)
+{
+	struct net_device *target = READ_ONCE(wt_aux_target);
+	struct sk_buff *copy;
+	uint8_t rt[8];
+	uint16_t rtlen;
+
+	if (skb->pkt_type == PACKET_OUTGOING)
+		goto out;
+
+	if (!target || !READ_ONCE(wt_aux_forward_enabled) ||
+	    !netif_running(target) || skb_copy_bits(skb, 0, rt, sizeof(rt)))
+		goto out;
+
+	rtlen = rt[2] | (rt[3] << 8);
+	if (rt[0] || rtlen < 8 || rtlen + 2 > skb->len)
+		goto out;
+
+	copy = skb_clone(skb, GFP_ATOMIC);
+	if (!copy)
+		goto out;
+
+	copy->dev = target;
+	copy->skb_iif = target->ifindex;
+	copy->pkt_type = PACKET_HOST;
+	copy->protocol = htons(ETH_P_802_2);
+	skb_reset_mac_header(copy);
+	netif_rx(copy);
+
+out:
+	consume_skb(skb);
+	return NET_RX_SUCCESS;
+}
+
+static void wt_aux_route_stop_locked(void)
+{
+	WRITE_ONCE(wt_aux_forward_enabled, false);
+	if (wt_aux_tap_registered) {
+		dev_remove_pack(&wt_aux_tap);
+		wt_aux_tap_registered = false;
+		wt_aux_tap.dev = NULL;
+	}
+	if (wt_aux_target) {
+		dev_put(wt_aux_target);
+		wt_aux_target = NULL;
+	}
+}
+
+void wlan_hdd_wondertap_aux_pre_stop(struct hdd_adapter *adapter)
+{
+	if (!adapter)
+		return;
+
+	mutex_lock(&wt_aux_route_lock);
+	if (adapter == wt_aux_adapter || adapter->dev == wt_aux_target)
+		wt_aux_route_stop_locked();
+	if (adapter == wt_aux_adapter)
+		wt_aux_adapter = NULL;
+	mutex_unlock(&wt_aux_route_lock);
+}
+
+static void wlan_hdd_wondertap_aux_stop(struct hdd_context *hdd_ctx)
+{
+	struct hdd_adapter *mon;
+	struct osif_vdev_sync *sync;
+
+	mutex_lock(&wt_aux_route_lock);
+	wt_aux_route_stop_locked();
+	mon = wt_aux_adapter;
+	wt_aux_adapter = NULL;
+	mutex_unlock(&wt_aux_route_lock);
+
+	if (!mon)
+		return;
+
+	ASSERT_RTNL();
+	dev_close(mon->dev);
+	if (osif_vdev_sync_trans_start_wait(mon->dev, &sync)) {
+		hdd_warn("wt aux monitor sync wait failed");
+		return;
+	}
+
+	hdd_stop_adapter(hdd_ctx, mon);
+	osif_vdev_sync_unregister(mon->dev);
+	osif_vdev_sync_wait_for_ops(sync);
+	wlan_hdd_release_intf_addr(hdd_ctx, mon->mac_addr.bytes);
+	hdd_deinit_adapter(hdd_ctx, mon, true);
+	clear_bit(DEVICE_IFACE_OPENED, &mon->event_flags);
+	hdd_close_adapter(hdd_ctx, mon, true);
+	osif_vdev_sync_trans_stop(sync);
+	osif_vdev_sync_destroy(sync);
+}
+
+static int wlan_hdd_wondertap_aux_start(struct hdd_context *hdd_ctx,
+					struct hdd_adapter *parent,
+					uint32_t freq)
+{
+	struct hdd_adapter_create_param create_params = {0};
+	struct hdd_adapter *mon = NULL;
+	struct osif_vdev_sync *sync;
+	uint8_t *mac;
+	int ret;
+
+	if (!READ_ONCE(passthru_aux_monitor) ||
+	    !wma_passthru_bridge_is_ndi(parent->vdev_id))
+		return 0;
+
+	ASSERT_RTNL();
+	if (wt_aux_adapter)
+		return 0;
+
+	if (!ucfg_mlme_is_sta_mon_conc_supported(hdd_ctx->psoc) ||
+	    ucfg_pkt_capture_get_mode(hdd_ctx->psoc) !=
+	    PACKET_CAPTURE_MODE_DISABLE ||
+	    QDF_IS_STATUS_ERROR(policy_mgr_check_mon_concurrency(hdd_ctx->psoc)) ||
+	    !hdd_get_adapter(hdd_ctx, QDF_STA_MODE)) {
+		hdd_info("wt aux monitor skipped: concurrency/pkt_capture unsupported");
+		return 0;
+	}
+
+	ret = osif_vdev_sync_create_and_trans(hdd_ctx->parent_dev, &sync);
+	if (ret)
+		return 0;
+
+	mac = wlan_hdd_get_intf_addr(hdd_ctx, QDF_MONITOR_MODE);
+	if (!mac) {
+		osif_vdev_sync_trans_stop(sync);
+		osif_vdev_sync_destroy(sync);
+		return 0;
+	}
+
+	create_params.is_add_virtual_iface = 1;
+	mon = hdd_open_adapter(hdd_ctx, QDF_MONITOR_MODE, "wtmon%d", mac,
+			       NET_NAME_UNKNOWN, true, &create_params);
+	if (!mon) {
+		wlan_hdd_release_intf_addr(hdd_ctx, mac);
+		osif_vdev_sync_trans_stop(sync);
+		osif_vdev_sync_destroy(sync);
+		hdd_warn("wt aux monitor hdd_open_adapter failed");
+		return 0;
+	}
+
+	osif_vdev_sync_register(mon->dev, sync);
+	osif_vdev_sync_trans_stop(sync);
+
+	mutex_lock(&wt_aux_route_lock);
+	wt_aux_adapter = mon;
+	mutex_unlock(&wt_aux_route_lock);
+
+	ret = dev_open(mon->dev, NULL);
+	if (ret)
+		goto fail;
+
+	ret = osif_vdev_sync_trans_start_wait(mon->dev, &sync);
+	if (ret)
+		goto fail;
+
+	ret = wlan_hdd_set_mon_chan(mon, freq, CH_WIDTH_20MHZ);
+	osif_vdev_sync_trans_stop(sync);
+	if (ret)
+		goto fail;
+
+	mutex_lock(&wt_aux_route_lock);
+	dev_hold(parent->dev);
+	wt_aux_target = parent->dev;
+	wt_aux_tap.type = htons(ETH_P_ALL);
+	wt_aux_tap.dev = mon->dev;
+	wt_aux_tap.func = wt_aux_receive;
+	WRITE_ONCE(wt_aux_forward_enabled, true);
+	dev_add_pack(&wt_aux_tap);
+	wt_aux_tap_registered = true;
+	mutex_unlock(&wt_aux_route_lock);
+
+	hdd_info("wt aux monitor started on %s freq=%u -> %s",
+		 mon->dev->name, freq, parent->dev->name);
+	return 0;
+
+fail:
+	hdd_warn("wt aux monitor start failed (%d), falling back", ret);
+	wlan_hdd_wondertap_aux_stop(hdd_ctx);
+	return 0;
+}
+
+static void wlan_hdd_wondertap_aux_set_freq(struct hdd_adapter *parent,
+					    uint32_t freq)
+{
+	struct hdd_adapter *mon;
+	struct osif_vdev_sync *sync;
+	int ret;
+
+	mutex_lock(&wt_aux_route_lock);
+	mon = wt_aux_adapter;
+	if (!mon || wt_aux_target != parent->dev) {
+		mutex_unlock(&wt_aux_route_lock);
+		return;
+	}
+	WRITE_ONCE(wt_aux_forward_enabled, false);
+	mutex_unlock(&wt_aux_route_lock);
+
+	ret = osif_vdev_sync_trans_start(mon->dev, &sync);
+	if (ret)
+		return;
+
+	ret = wlan_hdd_set_mon_chan(mon, freq, CH_WIDTH_20MHZ);
+	osif_vdev_sync_trans_stop(sync);
+	if (!ret)
+		WRITE_ONCE(wt_aux_forward_enabled, true);
+}
+#else
+void wlan_hdd_wondertap_aux_pre_stop(struct hdd_adapter *adapter)
+{
+}
+
+static inline void wlan_hdd_wondertap_aux_stop(struct hdd_context *hdd_ctx)
+{
+}
+
+static inline int wlan_hdd_wondertap_aux_start(struct hdd_context *hdd_ctx,
+					       struct hdd_adapter *parent,
+					       uint32_t freq)
+{
+	return 0;
+}
+
+static inline void wlan_hdd_wondertap_aux_set_freq(struct hdd_adapter *parent,
+						   uint32_t freq)
+{
+}
+#endif /* FEATURE_MONITOR_MODE_SUPPORT */
 
 static void wt_publish_event_ctx(struct hdd_wondertap_context *ctx)
 {
@@ -271,6 +519,8 @@ int __wlan_hdd_stop_wondertap_intf(struct hdd_context *hdd_ctx,
 
 	dev_close(adapter->dev);
 
+	wma_passthru_bridge_stop(adapter->vdev_id);
+
 	status = qdf_event_reset(&g_wt_ctx->wondertap_vdev_event);
 	if (QDF_IS_STATUS_ERROR(status)) {
 		hdd_err("wondertap vdev up event reset failed:%d", status);
@@ -422,11 +672,14 @@ int __wlan_hdd_start_wondertap_intf(struct hdd_context *hdd_ctx,
 
 	dev_open(adapter->dev, NULL);
 
+	wma_passthru_bridge_start(vdev, params->channel.freq);
+
 	hdd_objmgr_put_vdev_by_user(vdev, WLAN_DP_ID);
 
 	return 0;
 
 delete_pe_session:
+	wma_passthru_bridge_stop(adapter->vdev_id);
 	wlan_hdd_enable_roaming(adapter, RSO_PASSTHRU_SET_CHANNEL);
 
 	sme_delete_pe_session(hdd_ctx->mac_handle,
@@ -569,6 +822,8 @@ int wlan_hdd_wondertap_init(void **handle,
 
 	osif_vdev_sync_trans_stop(vdev_sync);
 
+	wlan_hdd_wondertap_aux_start(hdd_ctx, adapter, params->channel.freq);
+
 	return errno;
 
 start_wondertap_intf_failed:
@@ -622,6 +877,8 @@ void wlan_hdd_wondertap_deinit(void *handle,
 
 	hdd_ctx = g_wt_ctx->hdd_ctx;
 	wt_adapter = g_wt_ctx->wt_adapter;
+
+	wlan_hdd_wondertap_aux_stop(hdd_ctx);
 
 	errno = osif_vdev_sync_trans_start_wait(wt_adapter->dev, &vdev_sync);
 	if (errno)
@@ -718,9 +975,21 @@ int wlan_hdd_wondertap_set_freq(void *handle,
 
 	status = __wlan_hdd_set_wondertap_channel(hdd_ctx, wt_adapter, params);
 	errno = qdf_status_to_os_return(status);
+	if (!errno) {
+		struct wlan_objmgr_vdev *vdev;
+
+		vdev = hdd_objmgr_get_vdev_by_user(wt_adapter, WLAN_DP_ID);
+		if (vdev) {
+			wma_passthru_bridge_set_freq(vdev, params->freq);
+			hdd_objmgr_put_vdev_by_user(vdev, WLAN_DP_ID);
+		}
+	}
 
 stop_trans:
 	osif_vdev_sync_trans_stop(vdev_sync);
+
+	if (!errno)
+		wlan_hdd_wondertap_aux_set_freq(wt_adapter, params->freq);
 
 	return errno;
 }
@@ -937,11 +1206,15 @@ void wlan_hdd_wondertap_unregister_ops(struct device *dev, bool force_cleanup)
 		hdd_ctx = g_wt_ctx->hdd_ctx;
 		adapter = g_wt_ctx->wt_adapter;
 
+		wlan_hdd_wondertap_aux_stop(hdd_ctx);
+
 		wlan_hdd_netif_queue_control(adapter,
 					     WLAN_STOP_ALL_NETIF_QUEUE_N_CARRIER,
 					     WLAN_CONTROL_PATH);
 
 		dev_close(adapter->dev);
+
+		wma_passthru_bridge_stop(adapter->vdev_id);
 
 		qdf_event_reset(&g_wt_ctx->wondertap_vdev_event);
 		sme_delete_pe_session(hdd_ctx->mac_handle, adapter->vdev_id,

@@ -2192,9 +2192,6 @@ static uint32_t rate_mcs[] = {WMI_MAX_CCK_TX_RATE_1M, WMI_MAX_CCK_TX_RATE_2M,
 			      WMI_MAX_OFDM_TX_RATE_48M + 4,
 			      WMI_MAX_OFDM_TX_RATE_54M + 4};
 
-#define WMA_TX_SEND_MGMT_TYPE 0
-#define WMA_TX_SEND_DATA_TYPE 1
-
 /**
  * wma_update_tx_send_params() - Update tx_send_params TLV info
  * @tx_param: Pointer to tx_send_params
@@ -2202,8 +2199,8 @@ static uint32_t rate_mcs[] = {WMI_MAX_CCK_TX_RATE_1M, WMI_MAX_CCK_TX_RATE_2M,
  *
  * Return: None
  */
-static void wma_update_tx_send_params(struct tx_send_params *tx_param,
-				      enum rateid rid)
+void wma_update_tx_send_params(struct tx_send_params *tx_param,
+			       enum rateid rid)
 {
 	uint8_t  preamble = 0, nss = 0, rix = 0;
 

@@ -653,6 +653,7 @@ _conditional_srcs = {
     "CONFIG_WONDER_SUPPORT": {
         True: [
             "core/hdd/src/wlan_hdd_wondertap.c",
+            "core/wma/src/wma_passthru_bridge.c",
         ],
     },
     "CONFIG_UNIT_TEST": {

@@ -5065,6 +5065,8 @@ int hdd_stop_no_trans(struct net_device *dev)
 	if (ret)
 		return ret;
 
+	wlan_hdd_wondertap_aux_pre_stop(adapter);
+
 	/* Nothing to be done if the interface is not opened */
 	if (false == test_bit(DEVICE_IFACE_OPENED, &adapter->event_flags)) {
 		hdd_err("NETDEV Interface is not OPENED");

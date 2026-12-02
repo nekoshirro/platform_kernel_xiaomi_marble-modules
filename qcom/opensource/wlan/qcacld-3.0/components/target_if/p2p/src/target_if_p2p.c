@@ -26,6 +26,7 @@
 #include "target_if.h"
 #include "target_if_p2p.h"
 #include "init_deinit_lmac.h"
+#include "wma_passthru_bridge.h"
 
 static inline struct wlan_lmac_if_p2p_rx_ops *
 target_if_psoc_get_p2p_rx_ops(struct wlan_objmgr_psoc *psoc)
@@ -408,6 +409,9 @@ static int target_p2p_mac_rx_filter_event_handler(ol_scn_t scn, uint8_t *data,
 	}
 	target_if_debug("vdev_id %d status %d", event_info.vdev_id,
 			event_info.status);
+	if (wma_passthru_rx_filter_event(psoc, event_info.vdev_id,
+					 event_info.status))
+		return 0;
 	p2p_rx_ops = target_if_psoc_get_p2p_rx_ops(psoc);
 	if (p2p_rx_ops && p2p_rx_ops->add_mac_addr_filter_evt_handler)
 		status = p2p_rx_ops->add_mac_addr_filter_evt_handler(

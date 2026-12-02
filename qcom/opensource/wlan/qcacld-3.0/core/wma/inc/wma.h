@@ -2600,5 +2600,10 @@ QDF_STATUS wma_p2p_self_peer_remove(struct wlan_objmgr_vdev *vdev);
  * Return: QDF_STATUS_SUCCESS for success or error code.
  */
 QDF_STATUS wma_send_reduce_pwr_scan_mode(uint32_t pdev_id, uint32_t param_val);
+
+#define WMA_TX_SEND_MGMT_TYPE 0
+#define WMA_TX_SEND_DATA_TYPE 1
+void wma_update_tx_send_params(struct tx_send_params *tx_param,
+			       enum rateid rid);
 #endif
 

@@ -57,6 +57,9 @@
 #include <wlan_hdd_tsf.h>
 #include <net/tcp.h>
 #include "wma_api.h"
+#ifdef DRIVER_PASSTHRU_MODE
+#include "wma_passthru_bridge.h"
+#endif
 
 #include "wlan_hdd_nud_tracking.h"
 #include "dp_txrx.h"
@@ -1408,6 +1411,27 @@ netdev_tx_t hdd_hard_start_xmit_passthru(struct sk_buff *skb,
 		hdd_dp_err_rl("Device is system suspended, drop pkt");
 		goto drop_pkt;
 	}
+
+#ifdef CONFIG_WONDER_SUPPORT
+	{
+		struct wlan_objmgr_vdev *vdev;
+		unsigned int skb_len = skb->len;
+		bool handled = false;
+
+		vdev = hdd_objmgr_get_vdev_by_user(adapter, WLAN_DP_ID);
+		if (vdev) {
+			handled = wma_passthru_bridge_xmit(skb, vdev);
+			hdd_objmgr_put_vdev_by_user(vdev, WLAN_DP_ID);
+		}
+		if (handled) {
+			adapter->stats.tx_bytes += skb_len;
+			++adapter->stats.tx_packets;
+			netif_trans_update(dev);
+			wlan_hdd_sar_unsolicited_timer_start(hdd_ctx);
+			return NETDEV_TX_OK;
+		}
+	}
+#endif
 
 	qdf_mem_zero(skb->cb, sizeof(skb->cb));
 	qdf_net_buf_debug_acquire_skb(skb, __FILE__, __LINE__);
