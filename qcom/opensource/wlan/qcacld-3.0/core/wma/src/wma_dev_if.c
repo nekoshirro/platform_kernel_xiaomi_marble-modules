@@ -673,6 +673,38 @@ static QDF_STATUS wma_check_for_deffered_peer_delete(tp_wma_handle wma_handle,
 	return status;
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+#include <linux/moduleparam.h>
+static bool passthru_ndi_peer = true;
+module_param(passthru_ndi_peer, bool, 0444);
+MODULE_PARM_DESC(passthru_ndi_peer, "Enable PAS/NDI DEFAULT firmware self peer");
+
+static bool opairshare_pas_ndi_peer(struct wlan_objmgr_vdev *vdev, uint32_t type)
+{
+	return passthru_ndi_peer && vdev && type == WMI_VDEV_TYPE_NDI &&
+	       wlan_vdev_mlme_get_opmode(vdev) == QDF_PASSTHRU_MODE;
+}
+
+static bool opairshare_uses_self_peer(struct wlan_objmgr_vdev *vdev,
+				      uint32_t type, uint32_t subtype)
+{
+	return mlme_vdev_uses_self_peer(type, subtype) ||
+	       opairshare_pas_ndi_peer(vdev, type);
+}
+#else
+static inline bool opairshare_pas_ndi_peer(struct wlan_objmgr_vdev *vdev,
+					   uint32_t type)
+{
+	return false;
+}
+
+static inline bool opairshare_uses_self_peer(struct wlan_objmgr_vdev *vdev,
+					     uint32_t type, uint32_t subtype)
+{
+	return mlme_vdev_uses_self_peer(type, subtype);
+}
+#endif
+
 static QDF_STATUS wma_vdev_self_peer_delete(tp_wma_handle wma_handle,
 					    struct del_vdev_params
 					    *pdel_vdev_req_param)
@@ -681,7 +713,8 @@ static QDF_STATUS wma_vdev_self_peer_delete(tp_wma_handle wma_handle,
 	uint8_t vdev_id = pdel_vdev_req_param->vdev_id;
 	struct wma_txrx_node *iface = &wma_handle->interfaces[vdev_id];
 
-	if (mlme_vdev_uses_self_peer(iface->type, iface->sub_type)) {
+	if (opairshare_uses_self_peer(iface->vdev, iface->type,
+				      iface->sub_type)) {
 		status = wma_self_peer_remove(wma_handle, pdel_vdev_req_param);
 		if (QDF_IS_STATUS_ERROR(status)) {
 			wma_err("can't remove selfpeer, send rsp session: %d",
@@ -738,7 +771,8 @@ QDF_STATUS wma_vdev_detach(struct del_vdev_params *pdel_vdev_req_param)
 	if (iface->type != WMI_VDEV_TYPE_MONITOR)
 		iface->vdev_active = false;
 
-	if (!mlme_vdev_uses_self_peer(iface->type, iface->sub_type) ||
+	if (!opairshare_uses_self_peer(iface->vdev, iface->type,
+				       iface->sub_type) ||
 	    !wmi_service_enabled(wma_handle->wmi_handle,
 	    wmi_service_sync_delete_cmds)) {
 		status = wma_handle_vdev_detach(wma_handle,
@@ -2592,8 +2626,15 @@ QDF_STATUS wma_vdev_self_peer_create(struct vdev_mlme_obj *vdev_mlme)
 	if (!wma_handle)
 		return QDF_STATUS_E_FAILURE;
 
-	if (mlme_vdev_uses_self_peer(vdev_mlme->mgmt.generic.type,
-				     vdev_mlme->mgmt.generic.subtype)) {
+	if (opairshare_uses_self_peer(vdev, vdev_mlme->mgmt.generic.type,
+				      vdev_mlme->mgmt.generic.subtype)) {
+		if (opairshare_pas_ndi_peer(vdev, vdev_mlme->mgmt.generic.type)) {
+			if (!wmi_service_enabled(wma_handle->wmi_handle,
+						 wmi_service_nan_data))
+				return QDF_STATUS_E_NOSUPPORT;
+			wma_info("PAS/NDI: create DEFAULT self peer vdev=%u",
+				 wlan_vdev_get_id(vdev));
+		}
 		status = wma_create_peer(wma_handle,
 					 vdev->vdev_mlme.macaddr,
 					 WMI_PEER_TYPE_DEFAULT,
@@ -3961,6 +4002,7 @@ QDF_STATUS wma_post_vdev_start_setup(uint8_t vdev_id)
 		return QDF_STATUS_E_FAILURE;
 	}
 	if (wlan_vdev_mlme_get_opmode(vdev) == QDF_NDI_MODE ||
+	    opairshare_pas_ndi_peer(vdev, intr->type) ||
 	    wlan_vdev_mlme_get_opmode(vdev) == QDF_IBSS_MODE) {
 		/* Initialize protection mode to no protection */
 		wma_vdev_set_param(wma->wmi_handle, vdev_id,

@@ -4608,6 +4608,14 @@ QDF_STATUS wma_mon_mlme_vdev_start_continue(struct vdev_mlme_obj *vdev_mlme,
 }
 #endif /* QCA_SUPPORT_CP_STATS */
 
+#ifdef DRIVER_PASSTHRU_MODE
+#include <linux/moduleparam.h>
+static bool passthru_ndi_no_up = true;
+module_param(passthru_ndi_no_up, bool, 0444);
+MODULE_PARM_DESC(passthru_ndi_no_up,
+		 "PAS/NDI host-only UP transition without WMI_VDEV_UP");
+#endif
+
 QDF_STATUS wma_mon_mlme_vdev_up_send(struct vdev_mlme_obj *vdev_mlme,
 				     uint16_t data_len, void *data)
 {
@@ -4621,6 +4629,14 @@ QDF_STATUS wma_mon_mlme_vdev_up_send(struct vdev_mlme_obj *vdev_mlme,
 
 	vdev_id = wlan_vdev_get_id(vdev_mlme->vdev);
 	iface = &wma->interfaces[vdev_id];
+#ifdef DRIVER_PASSTHRU_MODE
+	if (passthru_ndi_no_up && iface->type == WMI_VDEV_TYPE_NDI &&
+	    wlan_vdev_mlme_get_opmode(vdev_mlme->vdev) == QDF_PASSTHRU_MODE) {
+		wma_info("PAS/NDI: host-only UP vdev=%u (no WMI_VDEV_UP)",
+			 vdev_id);
+		return QDF_STATUS_SUCCESS;
+	}
+#endif
 	vdev_mlme->proto.sta.assoc_id = 0;
 
 	status = vdev_mgr_up_send(vdev_mlme);

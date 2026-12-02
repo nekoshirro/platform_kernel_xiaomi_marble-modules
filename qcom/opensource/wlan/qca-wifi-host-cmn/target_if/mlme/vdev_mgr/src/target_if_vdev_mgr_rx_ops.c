@@ -321,6 +321,39 @@ static int target_if_vdev_mgr_start_response_handler(ol_scn_t scn,
 		return -EINVAL;
 	}
 
+#ifdef DRIVER_PASSTHRU_MODE
+	{
+		struct wlan_objmgr_vdev *vdev;
+		enum QDF_OPMODE mode;
+
+		vdev = wlan_objmgr_get_vdev_by_id_from_psoc(psoc, vdev_id,
+							    WLAN_VDEV_TARGET_IF_ID);
+		if (vdev) {
+			mode = wlan_vdev_mlme_get_opmode(vdev);
+			wlan_objmgr_vdev_release_ref(vdev,
+						     WLAN_VDEV_TARGET_IF_ID);
+
+			if (mode == QDF_PASSTHRU_MODE) {
+				bool start_pending = qdf_atomic_test_bit(
+					START_RESPONSE_BIT,
+					&vdev_rsp->rsp_status);
+				bool restart_pending = qdf_atomic_test_bit(
+					RESTART_RESPONSE_BIT,
+					&vdev_rsp->rsp_status);
+				uint32_t raw_type = vdev_start_resp.resp_type;
+
+				if (start_pending != restart_pending &&
+				    (raw_type == WMI_HOST_VDEV_START_RESP_EVENT ||
+				     raw_type == WMI_HOST_VDEV_RESTART_RESP_EVENT))
+					vdev_start_resp.resp_type =
+						restart_pending ?
+						WMI_HOST_VDEV_RESTART_RESP_EVENT :
+						WMI_HOST_VDEV_START_RESP_EVENT;
+			}
+		}
+	}
+#endif
+
 	if (vdev_start_resp.resp_type == WMI_HOST_VDEV_RESTART_RESP_EVENT)
 		status = target_if_vdev_mgr_rsp_timer_stop(
 							psoc, vdev_rsp,
