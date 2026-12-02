@@ -24,6 +24,9 @@
 #include "dp_peer.h"
 #include "hal_rx.h"
 #include "hal_api.h"
+#ifdef DRIVER_PASSTHRU_MODE
+#include "hal_api_mon.h"
+#endif
 #include "qdf_nbuf.h"
 #ifdef MESH_MODE_SUPPORT
 #include "if_meta_hdr.h"
@@ -491,6 +494,58 @@ qdf_export_symbol(__dp_rx_buffers_replenish);
  *
  * Return: void
  */
+#ifdef DRIVER_PASSTHRU_MODE
+#define DP_NORMALIZED_NOISE_FLOOR (-96)
+
+static
+int dp_rx_deliver_raw_passthru(struct dp_soc *soc, struct dp_vdev *vdev,
+			       qdf_nbuf_t nbuf)
+{
+	uint8_t *rx_pkt_tlvs;
+	struct mon_rx_status rx_status = {0};
+	uint8_t l3_pad = QDF_NBUF_CB_RX_PACKET_L3_HDR_PAD(nbuf);
+
+	qdf_nbuf_push_head(nbuf, l3_pad + soc->rx_pkt_tlv_size);
+	rx_pkt_tlvs = qdf_nbuf_data(nbuf);
+	qdf_nbuf_pull_head(nbuf, l3_pad + soc->rx_pkt_tlv_size);
+
+	rx_status.tsft = qdf_get_log_timestamp();
+	rx_status.rs_fcs_err = hal_rx_tlv_mpdu_fcs_err_get(soc->hal_soc,
+							   rx_pkt_tlvs);
+	rx_status.rssi_comb = hal_rx_tlv_get_user_rssi(soc->hal_soc,
+						       rx_pkt_tlvs);
+	rx_status.chan_noise_floor = DP_NORMALIZED_NOISE_FLOOR;
+	rx_status.nr_ant = hal_rx_msdu_start_nss_get(soc->hal_soc,
+						     rx_pkt_tlvs);
+	rx_status.chan_freq = vdev->passthru_freq;
+
+	rx_status.preamble_type = hal_rx_tlv_get_pkt_type(soc->hal_soc,
+							  rx_pkt_tlvs);
+	if (rx_status.preamble_type != DOT11_B)
+		rx_status.ofdm_flag = 1;
+	else
+		rx_status.cck_flag = 1;
+
+	if (!qdf_nbuf_update_radiotap(&rx_status, nbuf, qdf_nbuf_headroom(nbuf))) {
+		qdf_nbuf_free(nbuf);
+		return 0;
+	}
+	if (vdev->osif_rx)
+		vdev->osif_rx(vdev->osif_vdev, nbuf);
+	else
+		qdf_nbuf_free(nbuf);
+
+	return 0;
+}
+#else
+static
+int dp_rx_deliver_raw_passthru(struct dp_soc *soc, struct dp_vdev *vdev,
+			       qdf_nbuf_t nbuf)
+{
+	return -EINVAL;
+}
+#endif
+
 void
 dp_rx_deliver_raw(struct dp_vdev *vdev, qdf_nbuf_t nbuf_list,
 					struct dp_peer *peer)
@@ -502,6 +557,18 @@ dp_rx_deliver_raw(struct dp_vdev *vdev, qdf_nbuf_t nbuf_list,
 	nbuf = nbuf_list;
 	while (nbuf) {
 		qdf_nbuf_t next = qdf_nbuf_next(nbuf);
+
+		if (vdev->opmode == wlan_op_mode_passthru) {
+			if (next)
+				qdf_nbuf_set_next(nbuf, NULL);
+
+			dp_rx_deliver_raw_passthru(vdev->pdev->soc, vdev, nbuf);
+
+			if (next)
+				goto next_nbuf;
+
+			return;
+		}
 
 		DP_RX_LIST_APPEND(deliver_list_head, deliver_list_tail, nbuf);
 
@@ -518,6 +585,7 @@ dp_rx_deliver_raw(struct dp_vdev *vdev, qdf_nbuf_t nbuf_list,
 			qdf_nbuf_set_rx_chfrag_end(nbuf, 0);
 		}
 
+next_nbuf:
 		nbuf = next;
 	}
 
@@ -968,10 +1036,25 @@ uint8_t dp_rx_process_invalid_peer(struct dp_soc *soc, qdf_nbuf_t mpdu,
 
 	qdf_spin_lock_bh(&pdev->vdev_list_lock);
 	DP_PDEV_ITERATE_VDEV_LIST(pdev, vdev) {
-		if (qdf_mem_cmp(wh->i_addr1, vdev->mac_addr.raw,
+		if (vdev->opmode != wlan_op_mode_passthru &&
+		    qdf_mem_cmp(wh->i_addr1, vdev->mac_addr.raw,
 				QDF_MAC_ADDR_SIZE) == 0) {
 			qdf_spin_unlock_bh(&pdev->vdev_list_lock);
 			goto out;
+		} else if (vdev->opmode == wlan_op_mode_passthru) {
+			uint32_t l3_hdr_pad;
+
+			qdf_spin_unlock_bh(&pdev->vdev_list_lock);
+
+			l3_hdr_pad =
+				hal_rx_msdu_end_l3_hdr_padding_get(soc->hal_soc,
+								   rx_tlv_hdr);
+
+			dp_rx_skip_tlvs(soc, mpdu, l3_hdr_pad);
+			if (dp_rx_deliver_raw_passthru(soc, vdev, mpdu))
+				goto free;
+			else
+				return 0;
 		}
 	}
 	qdf_spin_unlock_bh(&pdev->vdev_list_lock);

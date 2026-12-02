@@ -650,6 +650,11 @@ _fixed_srcs = [
 ]
 
 _conditional_srcs = {
+    "CONFIG_WONDER_SUPPORT": {
+        True: [
+            "core/hdd/src/wlan_hdd_wondertap.c",
+        ],
+    },
     "CONFIG_UNIT_TEST": {
         True: [
             "core/hdd/src/wlan_hdd_unit_test.c",
@@ -2103,6 +2108,7 @@ def _define_module_for_target_variant_chipset(target, variant, chipset):
         "//vendor/xiaomi/marble-modules/qcom/opensource/wlan/platform:{}_cnss_utils".format(tv),
         "//vendor/xiaomi/marble-modules/qcom/opensource/wlan/platform:{}_cnss_nl".format(tv),
         "//vendor/xiaomi/marble-modules/qcom/opensource/wlan/platform:wlan-platform-headers",
+        "//vendor/xiaomi/marble-modules/google/wonder:wonder_headers",
     ]
 
     if target != "lahaina" and target != "parrot" and target != "malabar":

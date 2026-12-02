@@ -2875,4 +2875,18 @@ hal_get_first_wow_wakeup_packet(hal_soc_handle_t hal_soc_hdl, uint8_t *buf)
 }
 #endif
 
+#ifdef DRIVER_PASSTHRU_MODE
+static inline
+uint32_t hal_rx_tlv_get_user_rssi(hal_soc_handle_t hal_soc_hdl,
+				  uint8_t *rx_pkt_tlv)
+{
+	struct hal_soc *hal_soc = (struct hal_soc *)hal_soc_hdl;
+
+	if (hal_soc->ops->hal_rx_tlv_get_rssi)
+		return hal_soc->ops->hal_rx_tlv_get_rssi(rx_pkt_tlv);
+
+	return 0;
+}
+#endif
+
 #endif /* _HAL_RX_H */

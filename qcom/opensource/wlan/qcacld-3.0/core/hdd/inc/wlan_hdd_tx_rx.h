@@ -93,6 +93,26 @@ struct hdd_context;
 
 netdev_tx_t hdd_hard_start_xmit(struct sk_buff *skb, struct net_device *dev);
 
+#ifdef DRIVER_PASSTHRU_MODE
+netdev_tx_t hdd_hard_start_xmit_passthru(struct sk_buff *skb,
+					 struct net_device *dev);
+QDF_STATUS hdd_passthrough_register_txrx_ops(struct hdd_adapter *adapter);
+#else
+static inline
+netdev_tx_t hdd_hard_start_xmit_passthru(struct sk_buff *skb,
+					 struct net_device *dev)
+{
+	dev_kfree_skb(skb);
+	return NETDEV_TX_OK;
+}
+
+static inline
+QDF_STATUS hdd_passthrough_register_txrx_ops(struct hdd_adapter *adapter)
+{
+	return QDF_STATUS_E_NOSUPPORT;
+}
+#endif
+
 /**
  * hdd_tx_timeout() - Wrapper function to protect __hdd_tx_timeout from SSR
  * @net_dev: pointer to net_device structure

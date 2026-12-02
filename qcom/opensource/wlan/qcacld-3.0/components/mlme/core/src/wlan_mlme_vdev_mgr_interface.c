@@ -47,6 +47,13 @@ static struct vdev_mlme_ops sta_mlme_ops;
 static struct vdev_mlme_ops ap_mlme_ops;
 static struct vdev_mlme_ops mon_mlme_ops;
 static struct mlme_ext_ops ext_ops;
+
+#ifdef DRIVER_PASSTHRU_MODE
+static unsigned int passthru_fwtype = WLAN_VDEV_MLME_TYPE_NDI;
+module_param(passthru_fwtype, uint, 0644);
+MODULE_PARM_DESC(passthru_fwtype,
+		 "Firmware WMI vdev type for QDF_PASSTHRU_MODE (7=NDI, 9=PASSTHRU)");
+#endif
 #ifdef WLAN_FEATURE_11BE_MLO
 static struct mlo_mlme_ext_ops mlo_ext_ops;
 #endif
@@ -130,7 +137,8 @@ QDF_STATUS mlme_register_vdev_mgr_ops(struct vdev_mlme_obj *vdev_mlme)
 
 	if (mlme_is_vdev_in_beaconning_mode(vdev->vdev_mlme.vdev_opmode))
 		vdev_mlme->ops = &ap_mlme_ops;
-	else if (vdev->vdev_mlme.vdev_opmode == QDF_MONITOR_MODE)
+	else if (vdev->vdev_mlme.vdev_opmode == QDF_MONITOR_MODE ||
+		 vdev->vdev_mlme.vdev_opmode == QDF_PASSTHRU_MODE)
 		vdev_mlme->ops = &mon_mlme_ops;
 	else
 		vdev_mlme->ops = &sta_mlme_ops;
@@ -1243,6 +1251,12 @@ static QDF_STATUS mlme_get_vdev_types(enum QDF_OPMODE mode, uint8_t *type,
 	case QDF_NAN_DISC_MODE:
 		*type = WLAN_VDEV_MLME_TYPE_NAN;
 		break;
+#ifdef DRIVER_PASSTHRU_MODE
+	case QDF_PASSTHRU_MODE:
+		*type = (passthru_fwtype == WLAN_VDEV_MLME_TYPE_PASSTHRU) ?
+			WLAN_VDEV_MLME_TYPE_PASSTHRU : WLAN_VDEV_MLME_TYPE_NDI;
+		break;
+#endif
 	default:
 		mlme_err("Invalid device mode %d", mode);
 		status = QDF_STATUS_E_INVAL;
@@ -1701,6 +1715,7 @@ bool mlme_vdev_uses_self_peer(uint32_t vdev_type, uint32_t vdev_subtype)
 
 	case WMI_VDEV_TYPE_MONITOR:
 	case WMI_VDEV_TYPE_OCB:
+	case WMI_VDEV_TYPE_WIFI_PASSTHRU:
 		return true;
 
 	default:

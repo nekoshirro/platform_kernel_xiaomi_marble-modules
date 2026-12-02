@@ -8315,7 +8315,8 @@ static void lim_change_channel(
 	struct mac_context *mac_ctx,
 	struct pe_session *session_entry)
 {
-	if (session_entry->bssType == eSIR_MONITOR_MODE)
+	if (session_entry->bssType == eSIR_MONITOR_MODE ||
+	    session_entry->bssType == eSIR_PASSTHRU_MODE)
 		return lim_mon_change_channel(mac_ctx, session_entry);
 
 	mlme_set_chan_switch_in_progress(session_entry->vdev, true);
@@ -8332,6 +8333,26 @@ static void lim_change_channel(
 					      sizeof(*session_entry),
 					      session_entry);
 }
+
+#ifdef DRIVER_PASSTHRU_MODE
+static void lim_send_passthru_channel_change_rsp(struct pe_session *session)
+{
+	struct scheduler_msg msg = {0};
+
+	msg.type = eWNI_SME_MONITOR_MODE_VDEV_UP;
+	msg.bodyval = session->vdev_id;
+
+	if (QDF_STATUS_SUCCESS !=
+	    scheduler_post_message(QDF_MODULE_ID_PE,
+				   QDF_MODULE_ID_SME,
+				   QDF_MODULE_ID_SME, &msg))
+		pe_err("Failed to post channel change rsp msg");
+}
+#else
+static inline void lim_send_passthru_channel_change_rsp(struct pe_session *session)
+{
+}
+#endif
 
 /**
  * lim_process_sme_channel_change_request() - process sme ch change req
@@ -8382,6 +8403,8 @@ static void lim_process_sme_channel_change_request(struct mac_context *mac_ctx,
 	    session_entry->ch_width == ch_change_req->ch_width) {
 		pe_err("Target channel and mode is same as current channel and mode channel freq %d and mode %d",
 		       session_entry->curr_op_freq, session_entry->ch_width);
+		if (LIM_IS_PASSTHRU_ROLE(session_entry))
+			lim_send_passthru_channel_change_rsp(session_entry);
 		return;
 	}
 
@@ -8399,6 +8422,7 @@ static void lim_process_sme_channel_change_request(struct mac_context *mac_ctx,
 
 	if (IS_DOT11_MODE_HE(ch_change_req->dot11mode) &&
 		((QDF_MONITOR_MODE == session_entry->opmode) ||
+		 (QDF_PASSTHRU_MODE == session_entry->opmode) ||
 		lim_is_session_he_capable(session_entry))) {
 		lim_update_session_he_capable_chan_switch
 			(mac_ctx, session_entry, target_freq);
@@ -8432,6 +8456,7 @@ static void lim_process_sme_channel_change_request(struct mac_context *mac_ctx,
 
 	if (IS_DOT11_MODE_EHT(ch_change_req->dot11mode) &&
 	    ((QDF_MONITOR_MODE == session_entry->opmode) ||
+	     (QDF_PASSTHRU_MODE == session_entry->opmode) ||
 	     lim_is_session_eht_capable(session_entry))) {
 		lim_update_session_eht_capable_chan_switch(
 				mac_ctx, session_entry, target_freq);
@@ -8470,6 +8495,12 @@ static void lim_process_sme_channel_change_request(struct mac_context *mac_ctx,
 	session_entry->htRecommendedTxWidthSet =
 		session_entry->htSupportedChannelWidthSet;
 	session_entry->curr_op_freq = target_freq;
+	if (LIM_IS_PASSTHRU_ROLE(session_entry)) {
+		session_entry->vdev_nss = wlan_reg_is_24ghz_ch_freq(target_freq) ?
+			mac_ctx->vdev_type_nss_2g.sta :
+			mac_ctx->vdev_type_nss_5g.sta;
+		session_entry->nss = session_entry->vdev_nss;
+	}
 	session_entry->limRFBand = lim_get_rf_band(
 		session_entry->curr_op_freq);
 	if (mlme_get_cac_required(session_entry->vdev))

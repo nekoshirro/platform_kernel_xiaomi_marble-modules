@@ -1379,6 +1379,90 @@ netdev_tx_t hdd_hard_start_xmit(struct sk_buff *skb, struct net_device *net_dev)
 	return NETDEV_TX_OK;
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+netdev_tx_t hdd_hard_start_xmit_passthru(struct sk_buff *skb,
+					 struct net_device *dev)
+{
+	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
+	struct hdd_context *hdd_ctx;
+	struct hdd_tx_rx_stats *stats;
+	void *soc = cds_get_context(QDF_MODULE_ID_SOC);
+	int cpu = wlan_hdd_get_cpu();
+
+	if (unlikely(!adapter || adapter->device_mode != QDF_PASSTHRU_MODE)) {
+		dev_kfree_skb(skb);
+		return NETDEV_TX_OK;
+	}
+
+	hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+	stats = &adapter->hdd_stats.tx_rx_stats;
+	++stats->per_cpu[cpu].tx_called;
+	stats->cont_txtimeout_cnt = 0;
+
+	if (unlikely(cds_is_driver_transitioning())) {
+		hdd_dp_err_rl("driver is transitioning, drop pkt");
+		goto drop_pkt;
+	}
+
+	if (unlikely(hdd_ctx->hdd_wlan_suspended)) {
+		hdd_dp_err_rl("Device is system suspended, drop pkt");
+		goto drop_pkt;
+	}
+
+	qdf_mem_zero(skb->cb, sizeof(skb->cb));
+	qdf_net_buf_debug_acquire_skb(skb, __FILE__, __LINE__);
+
+	adapter->stats.tx_bytes += skb->len;
+	++adapter->stats.tx_packets;
+	hdd_ctx->no_tx_offload_pkt_cnt++;
+
+	QDF_NBUF_CB_TX_PACKET_TRACK(skb) = QDF_NBUF_TX_PKT_DATA_TRACK;
+	QDF_NBUF_UPDATE_TX_PKT_COUNT(skb, QDF_NBUF_TX_PKT_HDD);
+	qdf_dp_trace_set_track(skb, QDF_TX);
+
+	DPTRACE(qdf_dp_trace(skb, QDF_DP_TRACE_HDD_TX_PACKET_PTR_RECORD,
+			     QDF_TRACE_DEFAULT_PDEV_ID,
+			     qdf_nbuf_data_addr(skb),
+			     sizeof(qdf_nbuf_data(skb)),
+			     QDF_TX));
+
+	if (skb_is_nonlinear(skb) && skb_linearize(skb)) {
+		hdd_dp_err_rl("skb linearize failed, drop pkt");
+		goto drop_pkt_and_release_skb;
+	}
+
+	if (!adapter->tx_fn) {
+		hdd_dp_err_rl("TX function not registered by data path");
+		goto drop_pkt_and_release_skb;
+	}
+
+	QDF_NBUF_CB_TX_VDEV_CTX(skb) = adapter->vdev_id;
+
+	if (adapter->tx_fn(soc, adapter->vdev_id, (qdf_nbuf_t)skb)) {
+		hdd_dp_debug_rl("Failed to send passthru packet from adapter %u",
+				adapter->vdev_id);
+		goto drop_pkt_and_release_skb;
+	}
+
+	netif_trans_update(dev);
+	wlan_hdd_sar_unsolicited_timer_start(hdd_ctx);
+
+	return NETDEV_TX_OK;
+
+drop_pkt_and_release_skb:
+	qdf_net_buf_debug_release_skb(skb);
+drop_pkt:
+	qdf_dp_trace_data_pkt(skb, QDF_TRACE_DEFAULT_PDEV_ID,
+			      QDF_DP_TRACE_DROP_PACKET_RECORD, 0,
+			      QDF_TX);
+	kfree_skb(skb);
+	++adapter->stats.tx_dropped;
+	++stats->per_cpu[cpu].tx_dropped;
+
+	return NETDEV_TX_OK;
+}
+#endif /* DRIVER_PASSTHRU_MODE */
+
 /**
  * __hdd_tx_timeout() - TX timeout handler
  * @dev: pointer to network device
@@ -3898,3 +3982,104 @@ void hdd_sta_notify_tx_comp_cb(qdf_nbuf_t skb, void *ctx, uint16_t flag)
 		hdd_objmgr_put_vdev_by_user(vdev, WLAN_OSIF_TDLS_ID);
 	}
 }
+
+#ifdef DRIVER_PASSTHRU_MODE
+static QDF_STATUS hdd_rx_packet_cbk_passthru(void *adapter_context,
+					     qdf_nbuf_t rxBuf)
+{
+	struct hdd_adapter *adapter;
+	struct hdd_context *hdd_ctx;
+	struct sk_buff *skb;
+	struct sk_buff *next;
+	unsigned int cpu_index;
+	struct hdd_tx_rx_stats *stats;
+	QDF_STATUS qdf_status;
+
+	if (unlikely(!adapter_context || !rxBuf)) {
+		hdd_dp_err_rl("Null params being passed");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	adapter = (struct hdd_adapter *)adapter_context;
+	if (unlikely(WLAN_HDD_ADAPTER_MAGIC != adapter->magic)) {
+		hdd_dp_err_rl("Invalid adapter magic 0x%x", adapter->magic);
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	hdd_ctx = WLAN_HDD_GET_CTX(adapter);
+	if (unlikely(!hdd_ctx)) {
+		hdd_dp_err_rl("HDD context is Null");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	cpu_index = wlan_hdd_get_cpu();
+	stats = &adapter->hdd_stats.tx_rx_stats;
+	next = (struct sk_buff *)rxBuf;
+
+	while (next) {
+		skb = next;
+		next = skb->next;
+		skb->next = NULL;
+
+		hdd_pkt_add_timestamp(adapter, QDF_PKT_RX_DRIVER_EXIT,
+				      qdf_get_log_timestamp(), skb);
+
+		qdf_dp_trace_log_pkt(adapter->vdev_id, skb, QDF_RX,
+				     QDF_TRACE_DEFAULT_PDEV_ID);
+
+		DPTRACE(qdf_dp_trace(skb, QDF_DP_TRACE_RX_HDD_PACKET_PTR_RECORD,
+				     QDF_TRACE_DEFAULT_PDEV_ID,
+				     qdf_nbuf_data_addr(skb),
+				     sizeof(qdf_nbuf_data(skb)), QDF_RX));
+
+		DPTRACE(qdf_dp_trace_data_pkt(skb, QDF_TRACE_DEFAULT_PDEV_ID,
+					      QDF_DP_TRACE_RX_PACKET_RECORD,
+					      0, QDF_RX));
+
+		if (hdd_rx_pkt_tracepoints_enabled())
+			qdf_trace_dp_packet(skb, QDF_RX, NULL, 0);
+
+		skb->dev = adapter->dev;
+		skb->protocol = htons(ETH_P_802_2);
+		skb_reset_mac_header(skb);
+		++stats->per_cpu[cpu_index].rx_packets;
+		++adapter->stats.rx_packets;
+		adapter->stats.rx_bytes += skb->len;
+
+		cds_host_diag_log_work(&hdd_ctx->rx_wake_lock,
+				       hdd_ctx->config->rx_wakelock_timeout,
+				       WIFI_POWER_EVENT_WAKELOCK_HOLD_RX);
+		qdf_wake_lock_timeout_acquire(&hdd_ctx->rx_wake_lock,
+					      hdd_ctx->config->rx_wakelock_timeout);
+
+		qdf_net_buf_debug_release_skb(skb);
+
+		qdf_status = hdd_rx_deliver_to_stack(adapter, skb);
+		if (QDF_IS_STATUS_SUCCESS(qdf_status))
+			++stats->per_cpu[cpu_index].rx_delivered;
+		else
+			++stats->per_cpu[cpu_index].rx_refused;
+	}
+
+	return QDF_STATUS_SUCCESS;
+}
+
+QDF_STATUS hdd_passthrough_register_txrx_ops(struct hdd_adapter *adapter)
+{
+	struct ol_txrx_ops txrx_ops;
+	void *soc = cds_get_context(QDF_MODULE_ID_SOC);
+
+	if (!adapter || !soc)
+		return QDF_STATUS_E_INVAL;
+
+	qdf_mem_zero(&txrx_ops, sizeof(txrx_ops));
+	txrx_ops.rx.rx = hdd_rx_packet_cbk_passthru;
+
+	cdp_vdev_register(soc, adapter->vdev_id,
+			  (ol_osif_vdev_handle)adapter,
+			  &txrx_ops);
+	adapter->tx_fn = txrx_ops.tx.tx;
+
+	return adapter->tx_fn ? QDF_STATUS_SUCCESS : QDF_STATUS_E_FAILURE;
+}
+#endif /* DRIVER_PASSTHRU_MODE */

@@ -138,6 +138,26 @@ hal_rx_msdu_start_nss_get_6490(uint8_t *buf)
 	return qdf_get_hweight8(mimo_ss_bitmap);
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+static uint32_t hal_rx_tlv_get_rssi_6490(uint8_t *buf)
+{
+	struct rx_pkt_tlvs *pkt_tlvs = (struct rx_pkt_tlvs *)buf;
+	struct rx_msdu_start *msdu_start =
+				&pkt_tlvs->msdu_start_tlv.rx_msdu_start;
+
+	return HAL_RX_MSDU_START_RSSI_GET(msdu_start);
+}
+
+static inline void hal_hw_attach_get_rssi_op(struct hal_soc *hal_soc)
+{
+	hal_soc->ops->hal_rx_tlv_get_rssi = hal_rx_tlv_get_rssi_6490;
+}
+#else
+static inline void hal_hw_attach_get_rssi_op(struct hal_soc *hal_soc)
+{
+}
+#endif
+
 /**
  * hal_rx_mon_hw_desc_get_mpdu_status_6490(): Retrieve MPDU status
  *
@@ -1890,6 +1910,7 @@ static void hal_hw_txrx_ops_attach_qca6490(struct hal_soc *hal_soc)
 					hal_rx_mpdu_start_offset_get_generic;
 	hal_soc->ops->hal_rx_mpdu_end_offset_get =
 					hal_rx_mpdu_end_offset_get_generic;
+	hal_hw_attach_get_rssi_op(hal_soc);
 #ifndef NO_RX_PKT_HDR_TLV
 	hal_soc->ops->hal_rx_pkt_tlv_offset_get =
 					hal_rx_pkt_tlv_offset_get_generic;

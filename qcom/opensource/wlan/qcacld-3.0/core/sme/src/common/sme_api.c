@@ -64,6 +64,7 @@
 #include <wlan_coex_ucfg_api.h>
 #include "wlan_crypto_global_api.h"
 #include "wlan_mlme_ucfg_api.h"
+#include "wlan_vdev_mgr_ucfg_api.h"
 #include "wlan_psoc_mlme_api.h"
 #include "mac_init_api.h"
 #include "wlan_cm_roam_api.h"
@@ -12773,6 +12774,120 @@ QDF_STATUS sme_delete_mon_session(mac_handle_t mac_handle, uint8_t vdev_id)
 	return status;
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+QDF_STATUS sme_create_pe_session(mac_handle_t mac_handle, uint8_t *bss_id,
+				 uint8_t vdev_id, enum QDF_OPMODE op_mode)
+{
+	QDF_STATUS status = QDF_STATUS_E_FAILURE;
+	struct sir_create_session *msg;
+
+	msg = qdf_mem_malloc(sizeof(*msg));
+	if (msg) {
+		if (op_mode == QDF_MONITOR_MODE) {
+			msg->type = eWNI_SME_MON_INIT_SESSION;
+		} else if (op_mode == QDF_PASSTHRU_MODE) {
+			msg->type = eWNI_SME_PASSTHRU_INIT_SESSION;
+		} else {
+			sme_err("op_mode:%d not supported", op_mode);
+			qdf_mem_free(msg);
+			return status;
+		}
+
+		msg->vdev_id = vdev_id;
+		msg->msg_len = sizeof(*msg);
+		qdf_mem_copy(msg->bss_id.bytes, bss_id, QDF_MAC_ADDR_SIZE);
+		status = umac_send_mb_message_to_mac(msg);
+	}
+	return status;
+}
+
+QDF_STATUS sme_delete_pe_session(mac_handle_t mac_handle, uint8_t vdev_id,
+				 enum QDF_OPMODE op_mode)
+{
+	QDF_STATUS status = QDF_STATUS_E_FAILURE;
+	struct sir_delete_session *msg;
+
+	msg = qdf_mem_malloc(sizeof(*msg));
+	if (msg) {
+		if (op_mode == QDF_MONITOR_MODE) {
+			msg->type = eWNI_SME_MON_DEINIT_SESSION;
+		} else if (op_mode == QDF_PASSTHRU_MODE) {
+			msg->type = eWNI_SME_PASSTHRU_DEINIT_SESSION;
+		} else {
+			sme_err("op_mode:%d not supported", op_mode);
+			qdf_mem_free(msg);
+			return status;
+		}
+
+		msg->vdev_id = vdev_id;
+		msg->msg_len = sizeof(*msg);
+		status = umac_send_mb_message_to_mac(msg);
+	}
+	return status;
+}
+
+void sme_fill_channel_change_request(mac_handle_t mac_handle,
+				     struct channel_change_req *req,
+				     uint32_t dot11mode)
+{
+	struct mac_context *mac = MAC_CONTEXT(mac_handle);
+	uint32_t cfg_dot11mode;
+
+	if (!mac || !req)
+		return;
+
+	cfg_dot11mode = csr_translate_to_wni_cfg_dot11_mode(mac, dot11mode);
+	if (WLAN_REG_IS_24GHZ_CH_FREQ(req->target_chan_freq) &&
+	    !mac->mlme_cfg->vht_caps.vht_cap_info.b24ghz_band &&
+	    (cfg_dot11mode == MLME_DOT11_MODE_11AC ||
+	     cfg_dot11mode == MLME_DOT11_MODE_11AC_ONLY))
+		cfg_dot11mode = MLME_DOT11_MODE_11N;
+
+	req->dot11mode = cfg_dot11mode;
+	if (WLAN_REG_IS_24GHZ_CH_FREQ(req->target_chan_freq))
+		req->nw_type = eSIR_11G_NW_TYPE;
+	else
+		req->nw_type = eSIR_11A_NW_TYPE;
+}
+
+QDF_STATUS sme_send_channel_change_req(mac_handle_t mac_handle,
+				       struct channel_change_req *req)
+{
+	struct mac_context *mac = MAC_CONTEXT(mac_handle);
+	struct wlan_objmgr_vdev *vdev;
+	tSirChanChangeRequest *msg;
+	uint8_t bssid[QDF_MAC_ADDR_SIZE];
+
+	if (!mac || !req)
+		return QDF_STATUS_E_INVAL;
+
+	vdev = wlan_objmgr_get_vdev_by_id_from_pdev(mac->pdev, req->vdev_id,
+						    WLAN_LEGACY_SME_ID);
+	if (!vdev)
+		return QDF_STATUS_E_INVAL;
+
+	ucfg_wlan_vdev_mgr_get_param_bssid(vdev, bssid);
+	wlan_objmgr_vdev_release_ref(vdev, WLAN_LEGACY_SME_ID);
+
+	msg = qdf_mem_malloc(sizeof(*msg));
+	if (!msg)
+		return QDF_STATUS_E_NOMEM;
+
+	msg->messageType = eWNI_SME_CHANNEL_CHANGE_REQ;
+	msg->messageLen = sizeof(*msg);
+	msg->target_chan_freq = req->target_chan_freq;
+	msg->sec_ch_offset = req->sec_ch_offset;
+	msg->ch_width = req->ch_width;
+	msg->dot11mode = req->dot11mode;
+	msg->nw_type = req->nw_type;
+	msg->center_freq_seg_0 = req->center_freq_seg0;
+	msg->center_freq_seg_1 = req->center_freq_seg1;
+	qdf_mem_copy(msg->bssid, bssid, QDF_MAC_ADDR_SIZE);
+
+	return umac_send_mb_message_to_mac(msg);
+}
+#endif
+
 void
 sme_set_del_peers_ind_callback(mac_handle_t mac_handle,
 			       void (*callback)(struct wlan_objmgr_psoc *psoc,
@@ -16132,12 +16247,26 @@ QDF_STATUS sme_process_monitor_mode_vdev_up_evt(uint8_t vdev_id)
 {
 	mac_handle_t mac_handle;
 	struct mac_context *mac;
+#ifdef DRIVER_PASSTHRU_MODE
+	enum QDF_OPMODE op_mode;
+#endif
 
 	mac_handle = cds_get_context(QDF_MODULE_ID_SME);
 	if (!mac_handle)
 		return QDF_STATUS_E_INVAL;
 
 	mac = MAC_CONTEXT(mac_handle);
+#ifdef DRIVER_PASSTHRU_MODE
+	op_mode = wlan_get_opmode_from_vdev_id(mac->pdev, vdev_id);
+	if (op_mode == QDF_PASSTHRU_MODE) {
+		if (mac->sme.passthrough_mode_cb) {
+			mac->sme.passthrough_mode_cb(vdev_id, true);
+			return QDF_STATUS_SUCCESS;
+		}
+		sme_warn_rl("passthrough_mode_cb is not registered");
+		return QDF_STATUS_E_FAILURE;
+	}
+#endif
 
 	if (mac->sme.monitor_mode_cb)
 		mac->sme.monitor_mode_cb(vdev_id);
@@ -16147,6 +16276,26 @@ QDF_STATUS sme_process_monitor_mode_vdev_up_evt(uint8_t vdev_id)
 	}
 
 	return QDF_STATUS_SUCCESS;
+}
+#endif
+
+#ifdef DRIVER_PASSTHRU_MODE
+QDF_STATUS sme_set_passthrough_mode_cb(mac_handle_t mac_handle,
+				       void (*passthrough_mode_cb)(uint8_t vdev_id,
+								   bool is_up))
+{
+	QDF_STATUS qdf_status;
+	struct mac_context *mac = MAC_CONTEXT(mac_handle);
+
+	qdf_status = sme_acquire_global_lock(&mac->sme);
+	if (QDF_IS_STATUS_ERROR(qdf_status)) {
+		sme_err("Failed to acquire sme lock; status: %d", qdf_status);
+		return qdf_status;
+	}
+	mac->sme.passthrough_mode_cb = passthrough_mode_cb;
+	sme_release_global_lock(&mac->sme);
+
+	return qdf_status;
 }
 #endif
 

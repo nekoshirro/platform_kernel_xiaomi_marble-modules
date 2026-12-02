@@ -183,4 +183,15 @@ QDF_STATUS wlan_util_vdev_mgr_quiet_offload(
 				struct wlan_objmgr_psoc *psoc,
 				struct vdev_sta_quiet_event *quiet_event);
 #endif /* WLAN_FEATURE_11BE_MLO */
+
+/**
+ * wlan_vdev_mgr_set_param_bssid() - component MLME API to
+ * set bssid in mlme vdev mgr component
+ * @vdev: pointer to vdev object
+ * @bssid: pointer to the bssid
+ *
+ * Return: QDF_STATUS
+ */
+QDF_STATUS wlan_vdev_mgr_set_param_bssid(struct wlan_objmgr_vdev *vdev,
+					 const uint8_t *bssid);
 #endif /* __WLAN_VDEV_MGR_UTILS_API_H__ */

@@ -2135,6 +2135,11 @@ static inline size_t __qdf_nbuf_l2l3l4_hdr_len(struct sk_buff *skb)
 	return skb_transport_offset(skb) + tcp_hdrlen(skb);
 }
 
+static inline void __qdf_nbuf_set_mac_header(struct sk_buff *skb, int offset)
+{
+	skb_set_mac_header(skb, offset);
+}
+
 /**
  * __qdf_nbuf_is_nonlinear() - test whether the nbuf is nonlinear or not
  * @buf: sk buff

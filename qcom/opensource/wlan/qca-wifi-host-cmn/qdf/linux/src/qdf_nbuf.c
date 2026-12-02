@@ -5149,6 +5149,16 @@ unsigned int qdf_nbuf_update_radiotap(struct mon_rx_status *rx_status,
 #endif
 qdf_export_symbol(qdf_nbuf_update_radiotap);
 
+uint16_t qdf_nbuf_get_radiotap_len(qdf_nbuf_t nbuf)
+{
+#ifdef RADIOTAP_HEADER_LEN
+	return ieee80211_get_radiotap_len(qdf_nbuf_data(nbuf));
+#else
+	return 0;
+#endif
+}
+qdf_export_symbol(qdf_nbuf_get_radiotap_len);
+
 /**
  * __qdf_nbuf_reg_free_cb() - register nbuf free callback
  * @cb_func_ptr: function pointer to the nbuf free callback

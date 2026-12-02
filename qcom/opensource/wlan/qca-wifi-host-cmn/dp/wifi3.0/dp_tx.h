@@ -201,6 +201,10 @@ struct dp_tx_msdu_info_s {
 #ifdef WLAN_DP_FEATURE_SW_LATENCY_MGR
 	uint8_t skip_hp_update;
 #endif
+#ifdef DRIVER_PASSTHRU_MODE
+	bool is_unicast;
+	uint8_t frame_type;
+#endif
 };
 
 #ifndef QCA_HOST_MODE_WIFI_DISABLED
@@ -283,6 +287,60 @@ QDF_STATUS dp_tso_soc_attach(struct cdp_soc_t *txrx_soc);
 QDF_STATUS dp_tso_soc_detach(struct cdp_soc_t *txrx_soc);
 
 qdf_nbuf_t dp_tx_send(struct cdp_soc_t *soc, uint8_t vdev_id, qdf_nbuf_t nbuf);
+
+#ifdef DRIVER_PASSTHRU_MODE
+qdf_nbuf_t dp_tx_send_passthru(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
+			       qdf_nbuf_t nbuf);
+
+void dp_tx_comp_process_desc_passthru(struct dp_soc *soc,
+				      struct dp_tx_desc_s *desc,
+				      struct hal_tx_completion_status *ts,
+				      struct dp_peer *peer);
+
+void dp_tx_comp_process_tx_status_passthru(struct dp_soc *soc,
+					   struct dp_tx_desc_s *tx_desc,
+					   struct hal_tx_completion_status *ts,
+					   struct dp_peer *peer,
+					   uint8_t ring_id);
+
+static inline
+void dp_tx_comp_process_tx_status_n_desc_wrapper(struct dp_soc *soc,
+						 struct dp_vdev *vdev,
+						 struct dp_tx_desc_s *tx_desc,
+						 struct hal_tx_completion_status *ts,
+						 struct dp_peer *peer,
+						 uint8_t ring_id)
+{
+	if (qdf_unlikely(vdev && vdev->opmode == wlan_op_mode_passthru)) {
+		dp_tx_comp_process_tx_status_passthru(soc, tx_desc, ts,
+						      peer, ring_id);
+		dp_tx_comp_process_desc_passthru(soc, tx_desc, ts, peer);
+		return;
+	}
+
+	dp_tx_comp_process_tx_status(soc, tx_desc, ts, peer, ring_id);
+	dp_tx_comp_process_desc(soc, tx_desc, ts, peer);
+}
+#else
+static inline
+qdf_nbuf_t dp_tx_send_passthru(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
+			       qdf_nbuf_t nbuf)
+{
+	return nbuf;
+}
+
+static inline
+void dp_tx_comp_process_tx_status_n_desc_wrapper(struct dp_soc *soc,
+						 struct dp_vdev *vdev,
+						 struct dp_tx_desc_s *tx_desc,
+						 struct hal_tx_completion_status *ts,
+						 struct dp_peer *peer,
+						 uint8_t ring_id)
+{
+	dp_tx_comp_process_tx_status(soc, tx_desc, ts, peer, ring_id);
+	dp_tx_comp_process_desc(soc, tx_desc, ts, peer);
+}
+#endif
 
 qdf_nbuf_t dp_tx_send_vdev_id_check(struct cdp_soc_t *soc, uint8_t vdev_id,
 				    qdf_nbuf_t nbuf);

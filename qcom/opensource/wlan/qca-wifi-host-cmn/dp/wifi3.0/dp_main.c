@@ -6334,8 +6334,13 @@ static QDF_STATUS dp_vdev_attach_wifi3(struct cdp_soc_t *cdp_soc,
 		return QDF_STATUS_E_FAILURE;
 	}
 
-	vdev->tx_encap_type = wlan_cfg_pkt_type(soc->wlan_cfg_ctx);
-	vdev->rx_decap_type = wlan_cfg_pkt_type(soc->wlan_cfg_ctx);
+	if (vdev->opmode != wlan_op_mode_passthru) {
+		vdev->tx_encap_type = wlan_cfg_pkt_type(soc->wlan_cfg_ctx);
+		vdev->rx_decap_type = wlan_cfg_pkt_type(soc->wlan_cfg_ctx);
+	} else {
+		vdev->tx_encap_type = htt_cmn_pkt_type_raw;
+		vdev->rx_decap_type = htt_cmn_pkt_type_raw;
+	}
 	vdev->dscp_tid_map_id = 0;
 	vdev->mcast_enhancement_en = 0;
 	vdev->igmp_mcast_enhanc_en = 0;
@@ -6398,6 +6403,8 @@ static inline void dp_vdev_register_tx_handler(struct dp_vdev *vdev,
 	else if ((wlan_cfg_is_tx_per_pkt_vdev_id_check_enabled(soc->wlan_cfg_ctx)) &&
 		 (vdev->opmode == wlan_op_mode_ap))
 		txrx_ops->tx.tx = dp_tx_send_vdev_id_check;
+	else if (vdev->opmode == wlan_op_mode_passthru)
+		txrx_ops->tx.tx = dp_tx_send_passthru;
 	else
 		txrx_ops->tx.tx = dp_tx_send;
 
@@ -9507,6 +9514,19 @@ static QDF_STATUS dp_get_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 	return QDF_STATUS_SUCCESS;
 }
 
+#ifdef DRIVER_PASSTHRU_MODE
+static inline
+void dp_set_passthru_vdev_freq(struct dp_vdev *vdev, qdf_freq_t freq)
+{
+	vdev->passthru_freq = freq;
+}
+#else
+static inline
+void dp_set_passthru_vdev_freq(struct dp_vdev *vdev, qdf_freq_t freq)
+{
+}
+#endif
+
 /*
  * dp_set_vdev_param: function to set parameters in vdev
  * @cdp_soc : DP soc handle
@@ -9643,6 +9663,11 @@ dp_set_vdev_param(struct cdp_soc_t *cdp_soc, uint8_t vdev_id,
 		vdev->skip_bar_update_last_ts = 0;
 		break;
 #endif
+	case CDP_VDEV_SET_PASSTHRU_FREQ:
+		if (vdev->opmode == wlan_op_mode_passthru)
+			dp_set_passthru_vdev_freq(vdev,
+						  val.cdp_passthru_vdev_freq);
+		break;
 	default:
 		break;
 	}

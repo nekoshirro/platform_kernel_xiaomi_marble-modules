@@ -2021,6 +2021,7 @@ enum wlan_cm_rso_control_requestor {
 	RSO_SAP_CHANNEL_CHANGE = BIT(3),
 	RSO_NDP_CON_ON_NDI     = BIT(4),
 	RSO_SET_PCL            = BIT(5),
+	RSO_PASSTHRU_SET_CHANNEL = BIT(6),
 };
 #endif
 

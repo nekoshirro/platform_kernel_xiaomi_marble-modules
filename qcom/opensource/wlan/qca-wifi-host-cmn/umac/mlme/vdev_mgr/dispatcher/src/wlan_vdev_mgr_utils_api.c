@@ -113,6 +113,9 @@ wlan_util_vdev_get_cdp_txrx_opmode(struct wlan_objmgr_vdev *vdev)
 	case QDF_NDI_MODE:
 		cdp_txrx_opmode = wlan_op_mode_ndi;
 		break;
+	case QDF_PASSTHRU_MODE:
+		cdp_txrx_opmode = wlan_op_mode_passthru;
+		break;
 	default:
 		cdp_txrx_opmode = wlan_op_mode_unknown;
 	};
@@ -211,6 +214,29 @@ tgt_vdev_mgr_vdev_set_param_wrapper(struct vdev_mlme_obj *vdev_mlme,
 
 	return status;
 }
+
+QDF_STATUS wlan_vdev_mgr_set_param_bssid(struct wlan_objmgr_vdev *vdev,
+					 const uint8_t *bssid)
+{
+	struct vdev_mlme_mgmt *mlme_mgmt;
+	struct vdev_mlme_obj *vdev_mlme;
+
+	if (!bssid)
+		return QDF_STATUS_E_INVAL;
+
+	vdev_mlme = wlan_objmgr_vdev_get_comp_private_obj(
+						vdev, WLAN_UMAC_COMP_MLME);
+	if (!vdev_mlme) {
+		mlme_err("VDEV_MLME is NULL");
+		return QDF_STATUS_E_FAILURE;
+	}
+
+	mlme_mgmt = &vdev_mlme->mgmt;
+	qdf_mem_copy(mlme_mgmt->generic.bssid, bssid, QDF_MAC_ADDR_SIZE);
+
+	return QDF_STATUS_SUCCESS;
+}
+qdf_export_symbol(wlan_vdev_mgr_set_param_bssid);
 
 QDF_STATUS
 wlan_util_vdev_mlme_set_param(struct vdev_mlme_obj *vdev_mlme,

@@ -50,6 +50,10 @@
 #include "dp_txrx_wds.h"
 #endif
 #include "cdp_txrx_cmn_reg.h"
+#ifdef DRIVER_PASSTHRU_MODE
+#include <linux/ieee80211.h>
+#include "qdf_wondertap.h"
+#endif
 
 /* Flag to skip CCE classify when mesh or tid override enabled */
 #define DP_TX_SKIP_CCE_CLASSIFY \
@@ -1064,7 +1068,8 @@ struct dp_tx_desc_s *dp_tx_prepare_desc_single(struct dp_vdev *vdev,
 
 	/* Initialize the SW tx descriptor */
 	tx_desc->nbuf = nbuf;
-	tx_desc->frm_type = dp_tx_frm_std;
+	tx_desc->frm_type = (wlan_op_mode_passthru == vdev->opmode) ?
+				dp_tx_frm_raw : dp_tx_frm_std;
 	tx_desc->tx_encap_type = ((tx_exc_metadata &&
 		(tx_exc_metadata->tx_encap_type != CDP_INVALID_TX_ENCAP_TYPE)) ?
 		tx_exc_metadata->tx_encap_type : vdev->tx_encap_type);
@@ -4105,7 +4110,8 @@ void dp_tx_update_connectivity_stats(struct dp_soc *soc,
 
 	if (!vdev ||
 	    !vdev->osif_vdev ||
-	    !vdev->stats_cb)
+	    !vdev->stats_cb ||
+	    vdev->opmode == wlan_op_mode_passthru)
 		return;
 
 	osif_dev = vdev->osif_vdev;
@@ -4483,9 +4489,10 @@ dp_tx_comp_process_desc_list(struct dp_soc *soc,
 		}
 		hal_tx_comp_get_status(&desc->comp, &ts, soc->hal_soc);
 
-		dp_tx_comp_process_tx_status(soc, desc, &ts, peer, ring_id);
-
-		dp_tx_comp_process_desc(soc, desc, &ts, peer);
+		dp_tx_comp_process_tx_status_n_desc_wrapper(soc,
+							    peer ? peer->vdev : NULL,
+							    desc, &ts, peer,
+							    ring_id);
 
 		next = desc->next;
 
@@ -4912,6 +4919,8 @@ void dp_tx_vdev_update_search_flags(struct dp_vdev *vdev)
 
 	if (vdev->opmode == wlan_op_mode_sta && !vdev->tdls_link_connected)
 		vdev->search_type = soc->sta_mode_search_policy;
+	else if (vdev->opmode == wlan_op_mode_passthru)
+		vdev->search_type = HAL_TX_ADDR_INDEX_SEARCH;
 	else
 		vdev->search_type = HAL_TX_ADDR_SEARCH_DEFAULT;
 }
@@ -5453,4 +5462,134 @@ QDF_STATUS dp_tso_soc_detach(struct cdp_soc_t *txrx_soc)
 
 	return QDF_STATUS_SUCCESS;
 }
+
+#ifdef DRIVER_PASSTHRU_MODE
+static inline
+void dp_tx_set_metadata_passthru(struct dp_vdev *vdev, qdf_nbuf_t nbuf,
+				 struct dp_tx_msdu_info_s *msdu_info)
+{
+	qdf_wonder_txd_t *txd;
+
+	qdf_nbuf_push_head(nbuf, sizeof(qdf_wonder_txd_t));
+
+	txd = (qdf_wonder_txd_t *)qdf_nbuf_data(nbuf);
+	msdu_info->is_unicast = txd->is_unicast;
+	msdu_info->frame_type = txd->frame_type;
+
+	if (!msdu_info->is_unicast || txd->tid >= 8)
+		msdu_info->tid = 0;
+	else if (msdu_info->frame_type == IEEE80211_FTYPE_MGMT ||
+		 msdu_info->frame_type == IEEE80211_FTYPE_CTL)
+		msdu_info->tid = 6;
+	else
+		msdu_info->tid = txd->tid;
+
+	qdf_nbuf_pull_head(nbuf, sizeof(qdf_wonder_txd_t));
+}
+
+qdf_nbuf_t dp_tx_send_passthru(struct cdp_soc_t *soc_hdl, uint8_t vdev_id,
+			       qdf_nbuf_t nbuf)
+{
+	struct dp_soc *soc = cdp_soc_t_to_dp_soc(soc_hdl);
+	uint16_t peer_id = HTT_INVALID_PEER;
+	struct dp_tx_msdu_info_s msdu_info = {0};
+	struct dp_vdev *vdev = NULL;
+
+	if (qdf_unlikely(vdev_id >= MAX_VDEV_CNT))
+		return nbuf;
+
+	vdev = soc->vdev_id_map[vdev_id];
+	if (qdf_unlikely(!vdev))
+		return nbuf;
+
+	if (qdf_nbuf_len(nbuf) < 8 ||
+	    qdf_nbuf_headroom(nbuf) < sizeof(qdf_wonder_txd_t) ||
+	    qdf_nbuf_get_radiotap_len(nbuf) < 8 ||
+	    qdf_nbuf_get_radiotap_len(nbuf) > qdf_nbuf_len(nbuf) - 2)
+		return nbuf;
+
+	dp_tx_set_metadata_passthru(vdev, nbuf, &msdu_info);
+	dp_tx_get_queue(vdev, nbuf, &msdu_info.tx_queue);
+
+	/*
+	 * Pull the radiotap header before enqueueing the frame to TCL.
+	 */
+	qdf_nbuf_pull_head(nbuf, qdf_nbuf_get_radiotap_len(nbuf));
+
+	nbuf = dp_tx_send_msdu_single(vdev, nbuf, &msdu_info, peer_id, NULL);
+
+	return nbuf;
+}
+
+void
+dp_tx_comp_process_desc_passthru(struct dp_soc *soc,
+				 struct dp_tx_desc_s *desc,
+				 struct hal_tx_completion_status *ts,
+				 struct dp_peer *peer)
+{
+	uint64_t time_latency = 0;
+
+	if (qdf_unlikely(!!desc->pdev->latency_capture_enable)) {
+		time_latency = (qdf_ktime_to_ms(qdf_ktime_real_get()) -
+				desc->timestamp);
+	}
+
+	if (dp_tx_pkt_tracepoints_enabled())
+		qdf_trace_dp_packet(desc->nbuf, QDF_TX,
+				    desc->msdu_ext_desc ?
+				    desc->msdu_ext_desc->tso_desc : NULL,
+				    desc->timestamp);
+
+	desc->flags |= DP_TX_DESC_FLAG_COMPLETED_TX;
+	dp_tx_comp_free_buf(soc, desc);
+}
+
+void dp_tx_comp_process_tx_status_passthru(struct dp_soc *soc,
+					   struct dp_tx_desc_s *tx_desc,
+					   struct hal_tx_completion_status *ts,
+					   struct dp_peer *peer,
+					   uint8_t ring_id)
+{
+	uint32_t length;
+	struct dp_vdev *vdev = NULL;
+	qdf_nbuf_t nbuf = tx_desc->nbuf;
+	enum qdf_dp_tx_rx_status dp_status;
+
+	if (!nbuf) {
+		dp_info_rl("invalid tx descriptor. nbuf NULL");
+		goto out;
+	}
+
+	length = qdf_nbuf_len(nbuf);
+	dp_status = dp_tx_hw_to_qdf(ts->status);
+
+	DPTRACE(qdf_dp_trace_ptr(tx_desc->nbuf,
+				 QDF_DP_TRACE_LI_DP_FREE_PACKET_PTR_RECORD,
+				 QDF_TRACE_DEFAULT_PDEV_ID,
+				 qdf_nbuf_data_addr(nbuf),
+				 sizeof(qdf_nbuf_data(nbuf)),
+				 tx_desc->id, ts->status, dp_status));
+
+	/* Update SoC level stats */
+	DP_STATS_INCC(soc, tx.dropped_fw_removed, 1,
+		      (ts->status == HAL_TX_TQM_RR_REM_CMD_REM));
+
+	if (!peer) {
+		dp_info_rl("peer is null or deletion in progress");
+		DP_STATS_INC_PKT(soc, tx.tx_invalid_peer, 1, length);
+		goto out;
+	}
+	vdev = peer->vdev;
+
+	/* check tx complete notification */
+	if (qdf_nbuf_tx_notify_comp_get(nbuf))
+		dp_tx_notify_completion(soc, vdev, tx_desc,
+					nbuf, ts->status);
+
+	dp_tx_update_peer_stats(tx_desc, ts, peer, ring_id);
+
+out:
+	return;
+}
+#endif /* DRIVER_PASSTHRU_MODE */
 

@@ -3872,6 +3872,11 @@ static inline qdf_size_t qdf_nbuf_l2l3l4_hdr_len(qdf_nbuf_t buf)
 	return __qdf_nbuf_l2l3l4_hdr_len(buf);
 }
 
+static inline void qdf_nbuf_set_mac_header(qdf_nbuf_t nbuf, int offset)
+{
+	__qdf_nbuf_set_mac_header(nbuf, offset);
+}
+
 static inline bool qdf_nbuf_is_nonlinear(qdf_nbuf_t buf)
 {
 	return __qdf_nbuf_is_nonlinear(buf);
@@ -3920,6 +3925,14 @@ qdf_nbuf_get_priv_ptr(qdf_nbuf_t buf)
  */
 unsigned int qdf_nbuf_update_radiotap(struct mon_rx_status *rx_status,
 				      qdf_nbuf_t nbuf, uint32_t headroom_sz);
+
+/**
+ * qdf_nbuf_get_radiotap_len() - get radiotap header length
+ * @nbuf: Pointer to nbuf
+ *
+ * Return: radiotap length.
+ */
+uint16_t qdf_nbuf_get_radiotap_len(qdf_nbuf_t nbuf);
 
 /**
  * qdf_nbuf_mark_wakeup_frame() - mark wakeup frame.

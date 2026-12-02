@@ -2548,7 +2548,8 @@ dp_rx_mlo_peer_map_handler(struct dp_soc *soc, uint16_t peer_id,
 			peer->bss_peer = 1;
 		}
 
-		if (peer->vdev->opmode == wlan_op_mode_sta) {
+		if (peer->vdev->opmode == wlan_op_mode_sta ||
+		    peer->vdev->opmode == wlan_op_mode_passthru) {
 			peer->vdev->bss_ast_hash = ast_hash;
 			peer->vdev->bss_ast_idx = hw_peer_id;
 		}
@@ -2662,8 +2663,9 @@ dp_rx_peer_map_handler(struct dp_soc *soc, uint16_t peer_id,
 		if (peer) {
 			vdev = peer->vdev;
 			/* Only check for STA Vdev and peer is not for TDLS */
-			if (wlan_op_mode_sta == vdev->opmode &&
-			    !peer->is_tdls_peer) {
+			if ((wlan_op_mode_sta == vdev->opmode &&
+			     !peer->is_tdls_peer) ||
+			    vdev->opmode == wlan_op_mode_passthru) {
 				if (qdf_mem_cmp(peer->mac_addr.raw,
 						vdev->mac_addr.raw,
 						QDF_MAC_ADDR_SIZE) != 0) {

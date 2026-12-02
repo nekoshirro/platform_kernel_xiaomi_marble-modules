@@ -586,9 +586,16 @@ done:
 		dp_rx_prefetch_nbuf_data(nbuf, next);
 
 		if (qdf_unlikely(dp_rx_is_raw_frame_dropped(nbuf))) {
-			nbuf = next;
-			DP_STATS_INC(soc, rx.err.raw_frm_drop, 1);
-			continue;
+			uint8_t raw_vdev_id = QDF_NBUF_CB_RX_VDEV_ID(nbuf);
+			struct dp_vdev *raw_vdev = (raw_vdev_id < MAX_VDEV_CNT) ?
+				soc->vdev_id_map[raw_vdev_id] : NULL;
+
+			if (!raw_vdev ||
+			    raw_vdev->opmode != wlan_op_mode_passthru) {
+				nbuf = next;
+				DP_STATS_INC(soc, rx.err.raw_frm_drop, 1);
+				continue;
+			}
 		}
 
 		rx_tlv_hdr = qdf_nbuf_data(nbuf);

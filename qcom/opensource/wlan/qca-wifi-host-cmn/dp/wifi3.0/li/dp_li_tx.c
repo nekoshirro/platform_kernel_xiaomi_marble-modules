@@ -209,8 +209,8 @@ void dp_tx_process_htt_completion_li(struct dp_soc *soc,
 				      tx_status != HTT_TX_FW2WBM_TX_STATUS_OK);
 		}
 
-		dp_tx_comp_process_tx_status(soc, tx_desc, &ts, peer, ring_id);
-		dp_tx_comp_process_desc(soc, tx_desc, &ts, peer);
+		dp_tx_comp_process_tx_status_n_desc_wrapper(soc, vdev, tx_desc,
+							    &ts, peer, ring_id);
 		dp_tx_desc_release(tx_desc, tx_desc->pool_id);
 
 		if (qdf_likely(peer))
@@ -394,9 +394,10 @@ dp_tx_hw_enqueue_li(struct dp_soc *soc, struct dp_vdev *vdev,
 		hal_tx_desc_set_to_fw(hal_tx_desc_cached, 1);
 
 	/* verify checksum offload configuration*/
-	if ((qdf_nbuf_get_tx_cksum(tx_desc->nbuf) ==
-				   QDF_NBUF_TX_CKSUM_TCP_UDP) ||
-	      qdf_nbuf_is_tso(tx_desc->nbuf))  {
+	if (vdev->opmode != wlan_op_mode_passthru &&
+	    ((qdf_nbuf_get_tx_cksum(tx_desc->nbuf) ==
+				    QDF_NBUF_TX_CKSUM_TCP_UDP) ||
+	     qdf_nbuf_is_tso(tx_desc->nbuf)))  {
 		hal_tx_desc_set_l3_checksum_en(hal_tx_desc_cached, 1);
 		hal_tx_desc_set_l4_checksum_en(hal_tx_desc_cached, 1);
 	}

@@ -1793,4 +1793,14 @@ config NUM_SOC_PERF_CLUSTER
     int "Enable NUM_SOC_PERF_CLUSTER"
 
 endif
+
+config DRIVER_PASSTHRU_MODE
+	bool "Enable Driver Passthrough mode"
+	default n
+
+config WONDER_SUPPORT
+	bool "Enable Wonder support"
+	depends on DRIVER_PASSTHRU_MODE
+	default y
+
 endif # QCA_CLD_WLAN

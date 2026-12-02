@@ -2219,6 +2219,32 @@ QDF_STATUS sme_create_mon_session(mac_handle_t mac_handle, uint8_t *bssid,
  */
 QDF_STATUS sme_delete_mon_session(mac_handle_t mac_handle, uint8_t vdev_id);
 
+#ifdef DRIVER_PASSTHRU_MODE
+struct channel_change_req {
+	uint8_t vdev_id;
+	uint32_t target_chan_freq;
+	enum phy_ch_width ch_width;
+	uint8_t sec_ch_offset;
+	uint32_t center_freq_seg0;
+	uint32_t center_freq_seg1;
+	uint32_t dot11mode;
+	uint32_t nw_type;
+};
+
+QDF_STATUS sme_create_pe_session(mac_handle_t mac_handle, uint8_t *bss_id,
+				 uint8_t vdev_id, enum QDF_OPMODE op_mode);
+QDF_STATUS sme_delete_pe_session(mac_handle_t mac_handle, uint8_t vdev_id,
+				 enum QDF_OPMODE op_mode);
+void sme_fill_channel_change_request(mac_handle_t mac_handle,
+				     struct channel_change_req *req,
+				     uint32_t dot11mode);
+QDF_STATUS sme_send_channel_change_req(mac_handle_t mac_handle,
+				       struct channel_change_req *req);
+QDF_STATUS sme_set_passthrough_mode_cb(mac_handle_t mac_handle,
+				       void (*passthrough_mode_cb)(uint8_t vdev_id,
+								   bool is_up));
+#endif
+
 /**
  * sme_set_vdev_ies_per_band() - sends the per band IEs to vdev
  * @mac_handle: Opaque handle to the global MAC context

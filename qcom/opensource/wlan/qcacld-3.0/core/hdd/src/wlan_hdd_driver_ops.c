@@ -49,6 +49,7 @@
 #include <qdf_hang_event_notifier.h>
 #include "wlan_hdd_thermal.h"
 #include "wlan_hdd_bus_bandwidth.h"
+#include "wlan_hdd_wondertap.h"
 
 #ifdef MODULE
 #define WLAN_MODULE_NAME  module_name(THIS_MODULE)
@@ -643,6 +644,7 @@ static int __hdd_soc_probe(struct device *dev,
 		hdd_err("Failed to set suspend mode in PLD; errno:%d", errno);
 
 	hdd_soc_load_unlock(dev);
+	wlan_hdd_wondertap_register_ops(dev);
 
 	return 0;
 
@@ -750,6 +752,7 @@ static int __hdd_soc_recovery_reinit(struct device *dev,
 	}
 
 	hdd_soc_load_unlock(dev);
+	wlan_hdd_wondertap_register_ops(dev);
 
 	return 0;
 
@@ -822,6 +825,8 @@ static void __hdd_soc_remove(struct device *dev)
 
 	pr_info("%s: Removing driver v%s\n", WLAN_MODULE_NAME,
 		QWLAN_VERSIONSTR);
+
+	wlan_hdd_wondertap_unregister_ops(dev, true);
 
 	hif_ctx = cds_get_context(QDF_MODULE_ID_HIF);
 	if (hif_ctx) {

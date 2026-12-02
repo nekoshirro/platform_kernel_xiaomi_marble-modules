@@ -261,6 +261,7 @@ enum policy_mgr_conc_priority_mode {
  * @PM_P2P_GO_MODE: P2P Go mode
  * @PM_NDI_MODE: NDI mode
  * @PM_NAN_DISC_MODE: NAN Discovery mode
+ * @PM_PASSTHRU_MODE: Passthrough mode
  * @PM_MAX_NUM_OF_MODE: max value place holder
  */
 enum policy_mgr_con_mode {
@@ -270,6 +271,7 @@ enum policy_mgr_con_mode {
 	PM_P2P_GO_MODE,
 	PM_NDI_MODE,
 	PM_NAN_DISC_MODE,
+	PM_PASSTHRU_MODE,
 	PM_MAX_NUM_OF_MODE
 };
 
@@ -412,6 +414,8 @@ enum policy_mgr_one_connection_mode {
 	PM_NDI_24_2x2,
 	PM_NDI_5_1x1,
 	PM_NDI_5_2x2,
+	PM_PASSTHRU_24_1x1_2x2,
+	PM_PASSTHRU_5_1x1_2x2,
 
 	PM_MAX_ONE_CONNECTION_MODE
 };

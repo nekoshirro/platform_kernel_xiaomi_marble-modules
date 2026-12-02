@@ -200,6 +200,8 @@ bbm_get_bus_bw_level_vote(struct hdd_adapter *adapter,
 		 * supported in NAN.
 		 */
 		return (*lkp_table)[QCA_WLAN_802_11_MODE_11AX][tput_level];
+	case QDF_PASSTHRU_MODE:
+		return (*lkp_table)[QCA_WLAN_802_11_MODE_11AX][tput_level];
 	default:
 		break;
 	}

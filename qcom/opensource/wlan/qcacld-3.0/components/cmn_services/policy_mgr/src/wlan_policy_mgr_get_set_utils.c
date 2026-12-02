@@ -2924,6 +2924,7 @@ void policy_mgr_set_concurrency_mode(struct wlan_objmgr_psoc *psoc,
 	case QDF_P2P_GO_MODE:
 	case QDF_SAP_MODE:
 	case QDF_MONITOR_MODE:
+	case QDF_PASSTHRU_MODE:
 		pm_ctx->concurrency_mode |= (1 << mode);
 		pm_ctx->no_of_open_sessions[mode]++;
 		break;
@@ -2962,6 +2963,7 @@ void policy_mgr_clear_concurrency_mode(struct wlan_objmgr_psoc *psoc,
 	case QDF_P2P_GO_MODE:
 	case QDF_SAP_MODE:
 	case QDF_MONITOR_MODE:
+	case QDF_PASSTHRU_MODE:
 		pm_ctx->no_of_open_sessions[mode]--;
 		if (!(pm_ctx->no_of_open_sessions[mode]))
 			pm_ctx->concurrency_mode &= (~(1 << mode));
@@ -3060,6 +3062,7 @@ void policy_mgr_incr_active_session(struct wlan_objmgr_psoc *psoc,
 	case QDF_SAP_MODE:
 	case QDF_NAN_DISC_MODE:
 	case QDF_NDI_MODE:
+	case QDF_PASSTHRU_MODE:
 		pm_ctx->no_of_active_sessions[mode]++;
 		break;
 	default:
@@ -3245,6 +3248,7 @@ QDF_STATUS policy_mgr_decr_active_session(struct wlan_objmgr_psoc *psoc,
 	case QDF_SAP_MODE:
 	case QDF_NAN_DISC_MODE:
 	case QDF_NDI_MODE:
+	case QDF_PASSTHRU_MODE:
 		if (pm_ctx->no_of_active_sessions[mode])
 			pm_ctx->no_of_active_sessions[mode]--;
 		break;
@@ -4697,6 +4701,40 @@ static bool policy_mgr_is_third_conn_sta_p2p_p2p_valid(
 
 	return true;
 }
+#ifdef DRIVER_PASSTHRU_MODE
+static bool
+policy_mgr_allow_passthru_concurrency(struct wlan_objmgr_psoc *psoc,
+				      enum policy_mgr_con_mode mode,
+				      uint32_t ch_freq)
+{
+	uint32_t list[MAX_NUMBER_OF_CONC_CONNECTIONS];
+	uint32_t conn_count;
+
+	conn_count = policy_mgr_mode_specific_connection_count(
+						psoc, PM_PASSTHRU_MODE, list);
+	if (mode != PM_PASSTHRU_MODE && !conn_count)
+		return true;
+
+	if (mode == PM_STA_MODE && conn_count &&
+	    policy_mgr_are_2_freq_on_same_mac(psoc,
+					      pm_conc_connection_list[list[0]].freq,
+					      ch_freq)) {
+		policy_mgr_debug("STA CSA to %dMHz not allowed", ch_freq);
+		return false;
+	}
+
+	return true;
+}
+#else
+static inline bool
+policy_mgr_allow_passthru_concurrency(struct wlan_objmgr_psoc *psoc,
+				      enum policy_mgr_con_mode mode,
+				      uint32_t ch_freq)
+{
+	return true;
+}
+#endif
+
 bool policy_mgr_is_concurrency_allowed(struct wlan_objmgr_psoc *psoc,
 				       enum policy_mgr_con_mode mode,
 				       uint32_t ch_freq,
@@ -4733,6 +4771,9 @@ bool policy_mgr_is_concurrency_allowed(struct wlan_objmgr_psoc *psoc,
 	}
 
 	if (ch_freq) {
+		if (!policy_mgr_allow_passthru_concurrency(psoc, mode, ch_freq))
+			return status;
+
 		if (wlan_reg_is_5ghz_ch_freq(ch_freq)) {
 			chan_state =
 			wlan_reg_get_5g_bonded_channel_state_for_freq(
@@ -5261,6 +5302,9 @@ enum policy_mgr_con_mode policy_mgr_convert_device_mode_to_qdf_type(
 	case QDF_NDI_MODE:
 		mode = PM_NDI_MODE;
 		break;
+	case QDF_PASSTHRU_MODE:
+		mode = PM_PASSTHRU_MODE;
+		break;
 	default:
 		policy_mgr_debug("Unsupported mode (%d)",
 				 device_mode);
@@ -5292,6 +5336,9 @@ enum QDF_OPMODE policy_mgr_get_qdf_mode_from_pm(
 		break;
 	case PM_NDI_MODE:
 		mode = QDF_NDI_MODE;
+		break;
+	case PM_PASSTHRU_MODE:
+		mode = QDF_PASSTHRU_MODE;
 		break;
 	default:
 		policy_mgr_debug("Unsupported policy mgr mode (%d)",
@@ -7358,3 +7405,28 @@ bool policy_mgr_any_other_vdev_on_same_mac_as_freq(
 
 	return same_mac;
 }
+
+#ifdef DRIVER_PASSTHRU_MODE
+bool
+policy_mgr_is_chan_change_allowed_for_passthru(struct wlan_objmgr_psoc *psoc,
+					       uint8_t vdev_id, uint32_t freq,
+					       enum hw_mode_bandwidth bw)
+{
+	struct policy_mgr_conc_connection_info info;
+	uint8_t num_cxn_del = 0;
+	bool allow = false;
+
+	policy_mgr_store_and_del_conn_info_by_vdev_id(psoc,
+						      vdev_id,
+						      &info,
+						      &num_cxn_del);
+
+	allow = policy_mgr_allow_concurrency(psoc, PM_PASSTHRU_MODE, freq, bw,
+					     0);
+
+	if (num_cxn_del)
+		policy_mgr_restore_deleted_conn_info(psoc, &info, num_cxn_del);
+
+	return allow;
+}
+#endif

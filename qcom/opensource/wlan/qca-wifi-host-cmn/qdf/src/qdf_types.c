@@ -60,6 +60,8 @@ const char *qdf_opmode_str(const enum QDF_OPMODE opmode)
 		return "TDLS";
 	case QDF_NAN_DISC_MODE:
 		return "NAN";
+	case QDF_PASSTHRU_MODE:
+		return "PASSTHRU";
 	default:
 		return "Invalid operating mode";
 	}
