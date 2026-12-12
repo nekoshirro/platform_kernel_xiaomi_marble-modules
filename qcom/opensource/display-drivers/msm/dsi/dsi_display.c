@@ -277,6 +277,8 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	rc = dsi_panel_set_backlight(panel, (u32)bl_temp);
 	if (rc)
 		DSI_ERR("unable to set backlight\n");
+	else if (panel->doze_enabled)
+		dsi_display_notify_dbv(dsi_display, 0);
 	else
 		dsi_display_notify_dbv(dsi_display, (u32)bl_temp);
 
@@ -1422,6 +1424,7 @@ int dsi_display_set_power(struct drm_connector *connector,
 {
 	struct dsi_display *display = disp;
 	int rc = 0;
+	bool doze_exit = false;
 
 	if (!display || !display->panel) {
 		DSI_ERR("invalid display/panel\n");
@@ -1437,8 +1440,10 @@ int dsi_display_set_power(struct drm_connector *connector,
 		break;
 	case SDE_MODE_DPMS_ON:
 		if ((display->panel->power_mode == SDE_MODE_DPMS_LP1) ||
-			(display->panel->power_mode == SDE_MODE_DPMS_LP2))
+			(display->panel->power_mode == SDE_MODE_DPMS_LP2)) {
 			rc = dsi_panel_set_nolp(display->panel);
+			doze_exit = true;
+		}
 		break;
 	case SDE_MODE_DPMS_OFF:
 		dsi_display_notify_panel_power_state(display, power_mode);
@@ -1454,6 +1459,13 @@ int dsi_display_set_power(struct drm_connector *connector,
 	if (!rc) {
 		display->panel->power_mode = power_mode;
 		dsi_display_notify_panel_power_state(display, power_mode);
+
+		if (power_mode == SDE_MODE_DPMS_LP1 ||
+			power_mode == SDE_MODE_DPMS_LP2)
+			dsi_display_notify_dbv(display, 0);
+		else if (doze_exit)
+			dsi_display_notify_dbv(display,
+				display->panel->last_bl_lvl);
 	}
 
 	return rc;
