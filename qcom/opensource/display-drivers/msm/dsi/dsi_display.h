@@ -200,6 +200,7 @@ struct dsi_display_ext_bridge {
  * @enabled:	      Boolean to indicate display enabled.
  * @panel_power_state_lock: Mutex protecting panel power state access.
  * @panel_power_state: Current panel power state reported through sysfs.
+ * @dbv:	      Current panel backlight level reported through sysfs.
  */
 struct dsi_display {
 	struct platform_device *pdev;
@@ -306,6 +307,7 @@ struct dsi_display {
 
 	struct mutex panel_power_state_lock;
 	u32 panel_power_state;
+	u32 dbv;
 };
 
 int dsi_display_dev_probe(struct platform_device *pdev);

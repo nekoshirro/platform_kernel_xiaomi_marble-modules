@@ -226,6 +226,8 @@ void dsi_rect_intersect(const struct dsi_rect *r1,
 	}
 }
 
+static void dsi_display_notify_dbv(struct dsi_display *display, u32 value);
+
 int dsi_display_set_backlight(struct drm_connector *connector,
 		void *display, u32 bl_lvl)
 {
@@ -275,6 +277,8 @@ int dsi_display_set_backlight(struct drm_connector *connector,
 	rc = dsi_panel_set_backlight(panel, (u32)bl_temp);
 	if (rc)
 		DSI_ERR("unable to set backlight\n");
+	else
+		dsi_display_notify_dbv(dsi_display, (u32)bl_temp);
 
 error:
 	mutex_unlock(&panel->panel_lock);
@@ -1375,8 +1379,37 @@ static ssize_t panel_power_state_show(struct device *dev,
 
 static DEVICE_ATTR_RO(panel_power_state);
 
+static void dsi_display_notify_dbv(struct dsi_display *display, u32 value)
+{
+	bool changed;
+
+	mutex_lock(&display->panel_power_state_lock);
+	changed = display->dbv != value;
+	display->dbv = value;
+	mutex_unlock(&display->panel_power_state_lock);
+
+	if (changed)
+		sysfs_notify(&display->pdev->dev.kobj, NULL, "dbv");
+}
+
+static ssize_t dbv_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct dsi_display *display = dev_get_drvdata(dev);
+	u32 value;
+
+	mutex_lock(&display->panel_power_state_lock);
+	value = display->dbv;
+	mutex_unlock(&display->panel_power_state_lock);
+
+	return sysfs_emit(buf, "%u\n", value);
+}
+
+static DEVICE_ATTR_RO(dbv);
+
 static struct attribute *dsi_display_state_attrs[] = {
 	&dev_attr_panel_power_state.attr,
+	&dev_attr_dbv.attr,
 	NULL,
 };
 
@@ -4346,6 +4379,7 @@ static int dsi_display_res_init(struct dsi_display *display)
 	mutex_init(&display->panel_power_state_lock);
 
 	display->panel_power_state = SDE_MODE_DPMS_OFF;
+	display->dbv = 0;
 	if (sysfs_create_group(&display->pdev->dev.kobj,
 			&dsi_display_state_group))
 		DSI_ERR("failed to create state sysfs nodes\n");
