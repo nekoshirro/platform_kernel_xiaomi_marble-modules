@@ -200,6 +200,7 @@ struct dsi_display_ext_bridge {
  * @cmd_set:	      Debugfs TX cmd set.
  * @enabled:	      Boolean to indicate display enabled.
  * @panel_power_state: Current panel power state reported through sysfs.
+ * @dbv:	      Current panel backlight level reported through sysfs.
  */
 struct dsi_display {
 	struct platform_device *pdev;
@@ -307,6 +308,7 @@ struct dsi_display {
 	bool enabled;
 
 	u32 panel_power_state;
+	u32 dbv;
 };
 
 int dsi_display_dev_probe(struct platform_device *pdev);
